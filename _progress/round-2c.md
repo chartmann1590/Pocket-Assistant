@@ -144,4 +144,7 @@ Use this for round-trip testing.
 ## Progress Log
 
 - 2026-12-18 00:00 - Started analysis, reviewed all relevant source files
-- Next: Implement DEFECT 1 (PickerToTaskMapper)
+- 2026-12-18 00:15 - COMPLETED DEFECT 1: Created PickerToTaskMapper, updated TasksScreen to use picker values, added UI to show selected date/time
+- 2026-12-18 00:15 - COMPLETED DEFECT 2: Fixed Feb-29 dialog to capture snapshot before showing, removed duplicate logic, cancel preserves data
+- 2026-12-18 00:15 - Committed: b821061 "Fix DEFECT 1 & 2: Picker selections and Feb-29 dialog data loss"
+- Next: Implement DEFECT 3 (CSV format - all fields, multiline parser)

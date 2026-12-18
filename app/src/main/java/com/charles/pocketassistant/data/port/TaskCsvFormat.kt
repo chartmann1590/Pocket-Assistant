@@ -1,6 +1,7 @@
 package com.charles.pocketassistant.data.port
 
 import com.charles.pocketassistant.data.db.entity.TaskEntity
+import com.charles.pocketassistant.data.recurrence.Feb29Policy
 import com.charles.pocketassistant.data.recurrence.Recurrence
 import com.charles.pocketassistant.data.recurrence.RecurrenceEngine
 import java.util.Locale
@@ -9,17 +10,21 @@ import java.util.TimeZone
 /**
  * CSV (RFC 4180) export/import — one row per task, UTF-8.
  *
- * Lossy by design: fewer columns than JSON (no updatedAt, no completedAt, no
- * feb29Policy, no itemId). The importer reconstructs what it can and documents
- * the gaps in the brief.
+ * Lossless: all 13 TaskEntity fields are preserved. The importer reconstructs
+ * the full task from the CSV, including notes, policy, completedAt, updatedAt.
  *
  * Export: comma-separated, quoted fields with commas/newlines/quotes escaped.
- * Import: parse CSV, validate fields, reconstruct TaskEntity.
+ * Import: character-level RFC 4180 parser that handles multiline quoted fields.
  */
 
 object TaskCsvFormat {
 
-    private const val HEADER = "id,title,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt"
+    private const val HEADER = "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt"
+    private const val HEADER_COLUMNS = 13
+    
+    // Old header for backward compatibility (will be rejected if not exactly 8 columns)
+    private const val OLD_HEADER = "id,title,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt"
+    private const val OLD_HEADER_COLUMNS = 8
 
     /** Export tasks to CSV text. */
     fun export(tasks: List<TaskEntity>): String {
@@ -27,19 +32,30 @@ object TaskCsvFormat {
         sb.append(HEADER).append('\n')
         for (t in tasks) {
             sb.append(csvEscape(t.id)).append(',')
+            sb.append(csvEscape(t.itemId)).append(',')
             sb.append(csvEscape(t.title)).append(',')
+            sb.append(csvEscape(t.details ?: "")).append(',')
             sb.append(csvEscape(t.dueAtLocal ?: "")).append(',')
             sb.append(csvEscape(t.timeZone ?: "")).append(',')
             sb.append(csvEscape(t.recurrence)).append(',')
             sb.append(csvEscape(t.recurrenceAnchor ?: "")).append(',')
             sb.append(csvEscape(if (t.isDone) "true" else "false")).append(',')
-            sb.append(csvEscape(t.createdAt.toString())).append('\n')
+            sb.append(csvEscape(t.createdAt.toString())).append(',')
+            sb.append(csvEscape(t.feb29Policy ?: "")).append(',')
+            sb.append(csvEscape(t.updatedAt.toString())).append(',')
+            sb.append(csvEscape(t.completedAt?.toString() ?: "")).append('\n')
         }
         return sb.toString()
     }
 
+    /**
+     * CSV escape per RFC 4180:
+     * - If field contains comma, quote, or newline: wrap in quotes
+     * - Inside quoted field: escape quotes by doubling them ("")
+     * - Newlines inside quoted fields are preserved as-is (CRLF or LF)
+     */
     private fun csvEscape(s: String): String {
-        return if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+        return if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
             "\"" + s.replace("\"", "\"\"") + "\""
         } else {
             s
@@ -57,26 +73,57 @@ object TaskCsvFormat {
     /**
      * Parse CSV text. Returns tasks in file order. Throws [ImportFormatException]
      * on parse failure.
+     *
+     * Supports both new 13-column header and old 8-column header (for backward
+     * compatibility). The parser is character-level and handles multiline fields.
      */
     fun parse(csv: String): List<TaskEntity> {
-        val lines = csv.split('\n').filter { it.trim().isNotEmpty() }
-        if (lines.isEmpty()) throw ImportFormatException("Empty CSV")
-        if (lines[0].trim() != HEADER) {
-            throw ImportFormatException("Bad CSV header (expected: $HEADER)")
+        if (csv.isBlank()) throw ImportFormatException("Empty CSV")
+        
+        // Parse header to determine format
+        val headerFields = splitCsvLine(csv, 0)
+        val headerLine = csv.substring(0, findLineEnd(csv, 0))
+        
+        val isOldFormat = headerLine.trim() == OLD_HEADER
+        val isNewFormat = headerLine.trim() == HEADER
+        
+        if (!isOldFormat && !isNewFormat) {
+            throw ImportFormatException("Bad CSV header (expected: $HEADER or $OLD_HEADER)")
         }
+        
+        val expectedColumns = if (isOldFormat) OLD_HEADER_COLUMNS else HEADER_COLUMNS
+        
+        // Parse data rows
         val out = ArrayList<TaskEntity>()
-        for (i in 1 until lines.size) {
-            out.add(parseRow(lines[i], i - 1))
+        var lineIndex = 1 // Start after header
+        var rowIndex = 0
+        
+        while (lineIndex < csv.length) {
+            val lineStart = lineIndex
+            val fields = splitCsvLine(csv, lineIndex)
+            
+            if (fields.size != expectedColumns) {
+                throw ImportFormatException("Row #$rowIndex has ${fields.size} fields (expected $expectedColumns)")
+            }
+            
+            // Find the end of this row (after the last field)
+            lineIndex = findLineEnd(csv, lineIndex)
+            if (lineIndex < csv.length) lineIndex++ // Skip newline
+            
+            val task = if (isOldFormat) {
+                parseOldRow(fields, rowIndex)
+            } else {
+                parseNewRow(fields, rowIndex)
+            }
+            out.add(task)
+            rowIndex++
         }
+        
         if (out.isEmpty()) throw ImportFormatException("No data rows")
         return out
     }
 
-    private fun parseRow(line: String, rowIndex: Int): TaskEntity {
-        val fields = splitCsvLine(line)
-        if (fields.size != 8) {
-            throw ImportFormatException("Row #$rowIndex has ${fields.size} fields (expected 8)")
-        }
+    private fun parseOldRow(fields: List<String>, rowIndex: Int): TaskEntity {
         val id = csvUnescape(fields[0])
         val title = csvUnescape(fields[1])
         val dueAtLocal = csvUnescape(fields[2])
@@ -85,6 +132,7 @@ object TaskCsvFormat {
         val anchorStr = csvUnescape(fields[5])
         val isDoneStr = csvUnescape(fields[6])
         val createdAtStr = csvUnescape(fields[7])
+        
         // validate
         try { TimeZone.getTimeZone(timeZone) } catch (e: Exception) {
             throw ImportFormatException("Row #$rowIndex bad timeZone \"$timeZone\"")
@@ -96,6 +144,7 @@ object TaskCsvFormat {
         val createdAt = createdAtStr.toLongOrNull() ?: throw ImportFormatException("Row #$rowIndex bad createdAt")
         val dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone)
         val now = System.currentTimeMillis()
+        
         return TaskEntity(
             id = id,
             itemId = "csv-import-$rowIndex-${System.nanoTime()}", // synthetic
@@ -114,36 +163,142 @@ object TaskCsvFormat {
         )
     }
 
-    private fun splitCsvLine(line: String): List<String> {
+    private fun parseNewRow(fields: List<String>, rowIndex: Int): TaskEntity {
+        val id = csvUnescape(fields[0])
+        val itemId = csvUnescape(fields[1])
+        val title = csvUnescape(fields[2])
+        val details = csvUnescape(fields[3])
+        val dueAtLocal = csvUnescape(fields[4])
+        val timeZone = csvUnescape(fields[5])
+        val recurrenceStr = csvUnescape(fields[6])
+        val anchorStr = csvUnescape(fields[7])
+        val isDoneStr = csvUnescape(fields[8])
+        val createdAtStr = csvUnescape(fields[9])
+        val feb29PolicyStr = csvUnescape(fields[10])
+        val updatedAtStr = csvUnescape(fields[11])
+        val completedAtStr = csvUnescape(fields[12])
+        
+        // validate
+        try { TimeZone.getTimeZone(timeZone) } catch (e: Exception) {
+            throw ImportFormatException("Row #$rowIndex bad timeZone \"$timeZone\"")
+        }
+        val recurrence = try { Recurrence.valueOf(recurrenceStr) } catch (e: IllegalArgumentException) {
+            throw ImportFormatException("Row #$rowIndex unknown recurrence \"$recurrenceStr\"")
+        }
+        val isDone = isDoneStr.lowercase(Locale.US) == "true"
+        val createdAt = createdAtStr.toLongOrNull() ?: throw ImportFormatException("Row #$rowIndex bad createdAt")
+        val updatedAt = updatedAtStr.toLongOrNull() ?: throw ImportFormatException("Row #$rowIndex bad updatedAt")
+        val completedAt = completedAtStr.toLongOrNull()
+        val dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone)
+        
+        val feb29Policy = if (feb29PolicyStr.isEmpty()) {
+            "FEB_28"
+        } else {
+            try { Feb29Policy.valueOf(feb29PolicyStr) } catch (e: IllegalArgumentException) {
+                throw ImportFormatException("Row #$rowIndex unknown feb29Policy \"$feb29PolicyStr\"")
+            }.name
+        }
+        
+        return TaskEntity(
+            id = id,
+            itemId = itemId,
+            title = title,
+            details = if (details.isEmpty()) null else details,
+            dueAt = dueAt,
+            isDone = isDone,
+            createdAt = createdAt,
+            recurrence = recurrence.name,
+            timeZone = timeZone,
+            dueAtLocal = dueAtLocal,
+            recurrenceAnchor = if (anchorStr.isEmpty()) null else anchorStr,
+            feb29Policy = feb29Policy,
+            updatedAt = updatedAt,
+            completedAt = completedAt,
+        )
+    }
+
+    /**
+     * Find the end of a line (CRLF or LF) starting from position [start].
+     * Returns the position of the first character after the line ending.
+     */
+    private fun findLineEnd(s: String, start: Int): Int {
+        var i = start
+        while (i < s.length) {
+            if (s[i] == '\r' || s[i] == '\n') {
+                if (s[i] == '\r' && i + 1 < s.length && s[i + 1] == '\n') {
+                    return i + 2
+                }
+                return i + 1
+            }
+            i++
+        }
+        return i
+    }
+
+    /**
+     * Character-level RFC 4180 CSV parser.
+     * Handles:
+     * - Quoted fields with commas
+     * - Doubled quotes (escaped as "")
+     * - Embedded CRLF/LF
+     * - Emoji and unicode
+     * - Multiline fields
+     *
+     * @param csv The full CSV string
+     * @param start Starting position to parse from
+     * @return List of fields (with quotes still present for unescaping later)
+     */
+    private fun splitCsvLine(csv: String, start: Int): List<String> {
         val out = ArrayList<String>()
-        var i = 0
-        while (i < line.length) {
-            if (line[i] == '"') {
-                // quoted field
-                val start = i
+        var i = start
+        
+        while (i < csv.length) {
+            val fieldStart = i
+            
+            if (csv[i] == '"') {
+                // Quoted field - parse until closing quote
                 i++
-                while (i < line.length) {
-                    if (line[i] == '"') {
-                        if (i + 1 < line.length && line[i + 1] == '"') {
+                while (i < csv.length) {
+                    if (csv[i] == '"') {
+                        if (i + 1 < csv.length && csv[i + 1] == '"') {
                             i += 2 // escaped quote
                         } else {
-                            i++
+                            i++ // closing quote
                             break
                         }
                     } else {
-                        i++
+                        i++ // regular character (including newlines)
                     }
                 }
-                out.add(line.substring(start, i))
-                if (i < line.length && line[i] == ',') i++
+                out.add(csv.substring(fieldStart, i))
+                
+                // After closing quote, expect comma or end of line
+                if (i < csv.length && csv[i] == ',') {
+                    i++
+                } else if (i < csv.length && (csv[i] == '\r' || csv[i] == '\n')) {
+                    // End of line, stop parsing
+                    break
+                }
             } else {
-                // unquoted field
-                val start = i
-                while (i < line.length && line[i] != ',') i++
-                out.add(line.substring(start, i))
-                if (i < line.length && line[i] == ',') i++
+                // Unquoted field - parse until comma or end of line
+                while (i < csv.length && csv[i] != ',') {
+                    if (csv[i] == '\r' || csv[i] == '\n') {
+                        // End of line, stop parsing
+                        break
+                    }
+                    i++
+                }
+                out.add(csv.substring(fieldStart, i))
+                
+                if (i < csv.length && csv[i] == ',') {
+                    i++
+                } else if (i < csv.length && (csv[i] == '\r' || csv[i] == '\n')) {
+                    // End of line, stop parsing
+                    break
+                }
             }
         }
+        
         return out
     }
 }
