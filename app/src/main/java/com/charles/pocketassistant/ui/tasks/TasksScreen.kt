@@ -59,6 +59,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import com.charles.pocketassistant.data.db.entity.TaskEntity
 import com.charles.pocketassistant.data.recurrence.Feb29Policy
+import com.charles.pocketassistant.data.recurrence.PickerMappedTaskFields
+import com.charles.pocketassistant.data.recurrence.PickerToTaskMapper
 import com.charles.pocketassistant.data.recurrence.Recurrence
 import com.charles.pocketassistant.ui.TasksViewModel
 import com.charles.pocketassistant.ui.components.SimpleInput
@@ -70,6 +72,20 @@ import java.util.Locale
 
 private val ISO_SECONDS: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
+/**
+ * Snapshot of pending task data captured before showing the Feb-29 policy dialog.
+ * This ensures the task can be created from the snapshot on policy choice,
+ * preserving all user input even if the dialog is cancelled.
+ */
+data class PendingTaskSnapshot(
+    val title: String,
+    val selectedDate: java.time.LocalDate?,
+    val selectedHour: Int,
+    val selectedMinute: Int,
+    val recurrence: Recurrence,
+    val timeZone: java.time.ZoneId?
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,7 +104,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     var selectedHour by remember { mutableStateOf(12) }
     var selectedMinute by remember { mutableStateOf(0) }
     var showFeb29PolicyDialog by remember { mutableStateOf(false) }
-    var pendingFeb29Policy by remember { mutableStateOf<Feb29Policy?>(null) }
+    var pendingTaskSnapshot by remember { mutableStateOf<PendingTaskSnapshot?>(null) }
     val tabs = listOf("Today", "Upcoming", "Done")
     val repeatLabels = mapOf(
         Recurrence.NONE to "Once",
@@ -97,6 +113,40 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
         Recurrence.MONTHLY to "Monthly",
         Recurrence.ANNUAL to "Annually"
     )
+
+    // Helper function to create task from snapshot with policy
+    val createTaskFromSnapshot: (Feb29Policy?) -> Unit = { policy ->
+        val snapshot = pendingTaskSnapshot
+        if (snapshot != null) {
+            val zoneId = snapshot.timeZone?.id ?: java.time.ZoneId.systemDefault().id
+            val mapped = PickerToTaskMapper.mapToTaskFields(
+                selectedDate = snapshot.selectedDate,
+                selectedHour = snapshot.selectedHour,
+                selectedMinute = snapshot.selectedMinute,
+                recurrence = snapshot.recurrence,
+                feb29Policy = policy,
+                timeZone = snapshot.timeZone
+            )
+            
+            if (snapshot.recurrence == Recurrence.NONE) {
+                vm.addManualTask(snapshot.title)
+            } else {
+                vm.addRecurringTask(
+                    title = snapshot.title,
+                    dueAtLocal = mapped.dueAtLocal,
+                    timeZone = mapped.timeZone ?: zoneId,
+                    recurrence = mapped.recurrence,
+                    feb29Policy = mapped.feb29Policy
+                )
+            }
+            
+            // Clear inputs only AFTER task is created
+            newTask = ""
+            repeat = Recurrence.NONE
+            pendingTaskSnapshot = null
+        }
+        showFeb29PolicyDialog = false
+    }
 
     Scaffold(
         topBar = {
@@ -211,27 +261,44 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     IconButton(
                         onClick = {
                             if (newTask.isNotBlank()) {
-                                val now = java.time.LocalDateTime.now().withNano(0)
-                                val zoneId = java.time.ZoneId.systemDefault().id
-                                if (repeat == Recurrence.NONE) {
-                                    vm.addManualTask(newTask)
+                                val zoneId = java.time.ZoneId.systemDefault()
+                                
+                                // Check if date is Feb 29 and recurrence is ANNUAL
+                                if (repeat == Recurrence.ANNUAL && PickerToTaskMapper.requiresFeb29Policy(selectedDate, repeat)) {
+                                    // Capture snapshot BEFORE showing dialog
+                                    pendingTaskSnapshot = PendingTaskSnapshot(
+                                        title = newTask,
+                                        selectedDate = selectedDate,
+                                        selectedHour = selectedHour,
+                                        selectedMinute = selectedMinute,
+                                        recurrence = repeat,
+                                        timeZone = zoneId
+                                    )
+                                    showFeb29PolicyDialog = true
                                 } else {
-                                    val dueAtLocal = now.format(ISO_SECONDS)
-                                    // Check if date is Feb 29 and recurrence is ANNUAL
-                                    if (repeat == Recurrence.ANNUAL && selectedDate.monthValue == 2 && selectedDate.dayOfMonth == 29) {
-                                        pendingFeb29Policy = Feb29Policy.FEB_28
-                                        showFeb29PolicyDialog = true
+                                    // Create task directly with picker values
+                                    val mapped = PickerToTaskMapper.mapToTaskFields(
+                                        selectedDate = selectedDate,
+                                        selectedHour = selectedHour,
+                                        selectedMinute = selectedMinute,
+                                        recurrence = repeat,
+                                        feb29Policy = null,
+                                        timeZone = zoneId
+                                    )
+                                    
+                                    if (repeat == Recurrence.NONE) {
+                                        vm.addManualTask(newTask)
                                     } else {
                                         vm.addRecurringTask(
                                             title = newTask,
-                                            dueAtLocal = dueAtLocal,
-                                            timeZone = zoneId,
-                                            recurrence = repeat
+                                            dueAtLocal = mapped.dueAtLocal,
+                                            timeZone = mapped.timeZone ?: zoneId.id,
+                                            recurrence = mapped.recurrence
                                         )
                                     }
+                                    newTask = ""
+                                    repeat = Recurrence.NONE
                                 }
-                                newTask = ""
-                                repeat = Recurrence.NONE
                             }
                         }
                     ) {
@@ -242,6 +309,20 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                         )
                     }
+                }
+                
+                // Show currently selected date/time so user sees what will be saved
+                if (newTask.isNotBlank() && repeat != Recurrence.NONE) {
+                    val dateFormatter = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault())
+                    val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+                    val selectedDateTime = "${dateFormatter.format(java.util.Date.from(selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()))} at ${timeFormatter.format(java.util.Date.from(selectedDate.atTime(selectedHour, selectedMinute).atZone(java.time.ZoneId.systemDefault()).toInstant()))}"
+                    
+                    Text(
+                        "Due: $selectedDateTime",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -327,28 +408,25 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     // Feb-29 policy dialog for ANNUAL recurrence on Feb 29
     if (showFeb29PolicyDialog) {
         DatePickerDialog(
-            onDismissRequest = { showFeb29PolicyDialog = false },
+            onDismissRequest = {
+                // Cancel does NOT lose typed data - snapshot is preserved
+                showFeb29PolicyDialog = false
+            },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
-                        val policy = pendingFeb29Policy ?: Feb29Policy.FEB_28
-                        val now = java.time.LocalDateTime.now().withNano(0)
-                        val zoneId = java.time.ZoneId.systemDefault().id
-                        vm.addRecurringTask(
-                            title = newTask,
-                            dueAtLocal = now.format(ISO_SECONDS),
-                            timeZone = zoneId,
-                            recurrence = repeat,
-                            feb29Policy = policy
-                        )
-                        newTask = ""
-                        repeat = Recurrence.NONE
-                        showFeb29PolicyDialog = false
+                        // Use default policy FEB_28
+                        createTaskFromSnapshot(Feb29Policy.FEB_28)
                     }
                 ) { Text("OK") }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showFeb29PolicyDialog = false }) { Text("Cancel") }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        // Cancel does NOT lose typed data - snapshot is preserved
+                        showFeb29PolicyDialog = false
+                    }
+                ) { Text("Cancel") }
             }
         ) {
             Column(
@@ -362,19 +440,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                 Feb29Policy.entries.forEach { policy ->
                     androidx.compose.material3.TextButton(
                         onClick = {
-                            pendingFeb29Policy = policy
-                            showFeb29PolicyDialog = false
-                            val now = java.time.LocalDateTime.now().withNano(0)
-                            val zoneId = java.time.ZoneId.systemDefault().id
-                            vm.addRecurringTask(
-                                title = newTask,
-                                dueAtLocal = now.format(ISO_SECONDS),
-                                timeZone = zoneId,
-                                recurrence = repeat,
-                                feb29Policy = policy
-                            )
-                            newTask = ""
-                            repeat = Recurrence.NONE
+                            createTaskFromSnapshot(policy)
                         }
                     ) {
                         Text(
