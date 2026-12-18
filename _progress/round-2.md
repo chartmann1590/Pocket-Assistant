@@ -38,3 +38,78 @@ Brief: docs/BRIEF-laura.md. Tester: Sakura (real Pixel 8 Pro).
   lintDebug 0 errors (68 warnings, baseline-filtered), assembleDebug + assembleDebugAndroidTest OK.
 - ~04:40 Part 1 committed in 4 logical commits on laura/offline-ai-tasks: 077612b (schema/migration),
   b9a0b82 (setDone semantics), a3921ca (UI), d18d34e (tests). Part 2 next.
+- 12:10 Part 1 committed + pushed: 5 logical commits on laura/offline-ai-tasks (9834f52 head):
+  077612b (recurrenceAnchor schema v4 + migration 3->4), b9a0b82 (setDone keeps recurring open,
+  advances from anchor, records completedAt), a3921ca (add-task UI: DatePicker/TimePicker,
+  Feb-29 policy dialog, recurrence label), d18d34e (TaskMigration3To4Test 4 tests +
+  TaskCompletionBehaviorTest 11 tests), 9834f52 (this progress file).
+- 12:10 Full gate re-verified: `./gradlew testDebugUnitTest --rerun-tasks` = 89 tests / 0 failures /
+  0 errors / 0 skipped (from test XML); `lintDebug` = 0 errors, 68 warnings (baseline-filtered);
+  `assembleDebug` + `assembleDebugAndroidTest` BUILD SUCCESSFUL.
+- 12:10 Pushed laura/offline-ai-tasks to origin (8150493..9834f52).
+- 12:10 CI checked: Tests run 50292460752 (head 9834f52) = completed/success;
+  Build and release run 50292460640 (head 9834f52) = completed/success.
+- 12:10 Part 1 DONE. Part 2 (import/export JSON/ICS/CSV) is the remaining work; see Next Steps below.
+
+## Part 1 summary
+
+**What changed** (5 commits, 9834f52 head):
+- `app/src/main/java/com/charles/pocketassistant/data/db/TaskSchemaSql.kt`: `recurrenceAnchor` column
+  in CREATE_TASKS_V4 (nullable TEXT after dueAtLocal), `CREATE_TASKS_V3` constant for migration,
+  `ALTER_TASKS_V3_TO_V4` (single String), `BACKFILL_ANCHOR_V3_TO_V4` (recurring rows only).
+- `app/src/main/java/com/charles/pocketassistant/data/db/entity/Entities.kt`: `TaskEntity` gains
+  `recurrenceAnchor: String?` (null = anchor is dueAtLocal for pre-v4 rows; null for one-off tasks).
+- `app/src/main/java/com/charles/pocketassistant/data/db/PocketAssistantDatabase.kt`: version 3 -> 4,
+  `fallbackToDestructiveMigration` removed (explicit migration instead).
+- `app/src/main/java/com/charles/pocketassistant/di/AppModule.kt`: `migration3To4()` uses
+  `TaskSchemaSql` constants (single-statement ALTER + backfill).
+- `app/src/main/java/com/charles/pocketassistant/data/repository/Repositories.kt`: `setDone` now
+  calls `RecurrenceEngine.advanceAfterCompletion(recurrence, recurrenceAnchor ?: dueAtLocal,
+  timeZone, completedAtMillis=now, feb29Policy)`; recurring tasks stay `isDone=false` when next != null;
+  `completedAt` recorded; non-recurring unchanged. `updateRecurrence` DAO call for anchor update.
+- `app/src/main/java/com/charles/pocketassistant/ui/tasks/TasksScreen.kt`: Material 3 DatePicker +
+  TimePicker dialogs in add-task flow; Feb-29 policy dialog (FEB_28 / MAR_1 / SKIP) when date is
+  Feb 29 + ANNUAL; recurrence label on task cards.
+- `app/src/test/java/com/charles/pocketassistant/data/db/TaskMigration3To4Test.kt`: 4 tests
+  (schema v3 CREATE + ALTER + backfill; anchor null for one-off; anchor = dueAtLocal for recurring;
+  completedAt preserved). Plain JVM + sqlite-jdbc (no Robolectric).
+- `app/src/test/java/com/charles/pocketassistant/data/repository/TaskCompletionBehaviorTest.kt`: 11 tests
+  (anchor-based advance; FEB_28/MAR_1/SKIP; monthly clamping; weekly whole-weeks; completedAt recording;
+  non-recurring unchanged; null-anchor fallback). Plain JVM + sqlite-jdbc.
+
+**Proof**: 89 tests / 0 failures / 0 errors / 0 skipped (test XML); lintDebug 0 errors;
+assembleDebug + assembleDebugAndroidTest BUILD SUCCESSFUL; CI runs 50292460752 + 50292460640 success.
+
+## Next steps — Part 2
+
+**Format contract** (planned, not yet implemented):
+- **JSON** (native, lossless): kotlinx-serialization-json; all TaskEntity fields including
+  `recurrenceAnchor`, `feb29Policy`, `dueAtLocal` (ISO local string), `timeZone`; top-level
+  `format`/`version`/`exportedAt`/`taskCount`; import maps `FEB_28_IN_NON_LEAP` -> `FEB_28`.
+- **ICS** (VTODO + RRULE/TZID): `BEGIN:VTODO` / `DTSTAMP` / `DUE;TZID=...` / `RRULE:FREQ=...` /
+  `X-RECURRENCE-ANCHOR` (custom property for anchor) / `X-FEB29-POLICY`; import parses VTODO +
+  RRULE; ICS is lossy for `completedAt` and `updatedAt` (not in spec).
+- **CSV** (RFC 4180): header row with all fields; fields quoted when containing comma/quote/newline;
+  all 222 dataset tasks have newlines+quotes in `details` — escaping matters.
+
+**Implementation plan**:
+1. Copy `/tmp/tasks-222.json` to `app/src/test/resources/` for import tests.
+2. `TaskDao`: add `getAll()` (or `observeAll()` flow) for export; existing `upsert` for import writes
+   (no bulk insert in current DAO; wrap in transaction).
+3. New module `app/src/main/java/com/charles/pocketassistant/data/port/` (or `importexport/`):
+   - `TaskJsonImporter` / `TaskJsonExporter` (kotlinx-serialization).
+   - `TaskIcsImporter` / `TaskIcsExporter` (manual VTODO parse/emit; RRULE + TZID mapping).
+   - `TaskCsvImporter` / `TaskCsvExporter` (RFC 4180 quoting/escaping).
+   - Each exporter takes `List<TaskEntity>`; each importer takes `InputStream` / `String` and
+     returns `List<TaskEntity>` (or writes via `TaskRepository`).
+4. SAF UI: `OpenDocument` for import, `CreateDocument` for export; no storage permission.
+5. Reminder scheduling: imported tasks with future `dueAtLocal` -> `ReminderScheduler.schedule()`.
+6. Tests: round-trip (export -> import -> identical entities) for all 3 formats; malformed-input
+   tests (truncated JSON, missing fields, invalid RRULE, CSV with unescaped quotes).
+7. Full gate re-run; commit Part 2 in logical commits; update `_progress/round-2.md`; push; CI check.
+
+**Sakura device steps** (after Part 2 lands):
+- Export a small task set as JSON/ICS/CSV from the app.
+- Re-import each format; verify tasks reappear with correct recurrence, anchor, and Feb-29 policy.
+- Verify reminders fire for imported tasks with future due dates.
+- Verify CSV with newlines/quotes in `details` survives round-trip.
