@@ -49,12 +49,16 @@ object TaskImportCommit {
         repo: com.charles.pocketassistant.data.repository.TaskRepository,
         tasks: List<TaskEntity>
     ): ImportResult {
+        // Round-2c defect 5: the whole list goes in through ONE Room
+        // transaction (TaskDao.insertAll is @Transaction), so a failure partway
+        // through cannot leave a half-written import behind.
         val existing = repo.getAll().map { it.id }.toSet()
         var replaced = 0
-        for (t in tasks) {
+        val withIds = tasks.map { t ->
             if (t.id in existing) replaced++
-            repo.addTask(t) // upsert (OnConflictStrategy.REPLACE)
+            t
         }
+        repo.insertAllTasks(withIds) // atomic, REPLACE strategy
         return ImportResult(tasks.size, replaced)
     }
 }

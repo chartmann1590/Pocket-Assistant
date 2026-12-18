@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.charles.pocketassistant.data.db.entity.AiResultEntity
 import com.charles.pocketassistant.data.db.entity.ChatMessageEntity
 import com.charles.pocketassistant.data.db.entity.ChatThreadEntity
@@ -97,6 +98,18 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks")
     suspend fun deleteAll()
+
+    /**
+     * Round-2c defect 5: import commit wrapped in a real Room transaction so a
+     * partial failure (process death, disk error) cannot leave a half-written
+     * import behind. The whole list is inserted (REPLACE) atomically.
+     */
+    @Transaction
+    suspend fun insertAll(tasks: List<TaskEntity>) {
+        for (task in tasks) {
+            upsert(task)
+        }
+    }
 }
 
 @Dao

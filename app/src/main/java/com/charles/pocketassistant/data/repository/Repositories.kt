@@ -65,6 +65,12 @@ class TaskRepository @Inject constructor(
     /** Snapshot of every task (used by import/export). */
     suspend fun getAll(): List<TaskEntity> = taskDao.getAll()
 
+    /**
+     * Round-2c defect 5: import commit through a real Room transaction
+     * (TaskDao.insertAll is @Transaction), so the import is all-or-nothing.
+     */
+    suspend fun insertAllTasks(tasks: List<TaskEntity>) = taskDao.insertAll(tasks)
+
     /** Remove every task (used by import rollback helpers and tests). */
     suspend fun deleteAllTasks() = taskDao.deleteAll()
 

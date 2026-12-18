@@ -133,10 +133,10 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
             } else {
                 vm.addRecurringTask(
                     title = snapshot.title,
-                    dueAtLocal = mapped.dueAtLocal,
+                    dueAtLocal = mapped.dueAtLocal ?: "",
                     timeZone = mapped.timeZone ?: zoneId,
                     recurrence = mapped.recurrence,
-                    feb29Policy = mapped.feb29Policy
+                    feb29Policy = mapped.feb29Policy ?: Feb29Policy.FEB_28
                 )
             }
             
@@ -291,7 +291,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                                     } else {
                                         vm.addRecurringTask(
                                             title = newTask,
-                                            dueAtLocal = mapped.dueAtLocal,
+                                            dueAtLocal = mapped.dueAtLocal ?: "",
                                             timeZone = mapped.timeZone ?: zoneId.id,
                                             recurrence = mapped.recurrence
                                         )

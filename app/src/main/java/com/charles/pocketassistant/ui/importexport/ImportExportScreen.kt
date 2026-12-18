@@ -147,6 +147,7 @@ fun ImportExportScreen(
                         ?: throw ImportFormatException("Could not read file")
                     val tasks = TaskJsonFormat.parse(text)
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
+                    viewModel.scheduleRemindersForImported(tasks)
                     statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
                 } catch (e: ImportFormatException) {
                     statusMessage = "Import failed: ${e.message}"
@@ -169,8 +170,9 @@ fun ImportExportScreen(
                 try {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         ?: throw ImportFormatException("Could not read file")
-                    val tasks = TaskIcsFormat.parse(text)
+                    val tasks = TaskIcsFormat.parse(text, java.time.ZoneId.systemDefault())
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
+                    viewModel.scheduleRemindersForImported(tasks)
                     statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
                 } catch (e: ImportFormatException) {
                     statusMessage = "Import failed: ${e.message}"
@@ -195,6 +197,7 @@ fun ImportExportScreen(
                         ?: throw ImportFormatException("Could not read file")
                     val tasks = TaskCsvFormat.parse(text)
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
+                    viewModel.scheduleRemindersForImported(tasks)
                     statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
                 } catch (e: ImportFormatException) {
                     statusMessage = "Import failed: ${e.message}"
@@ -271,7 +274,7 @@ fun ImportExportScreen(
 
             FormatButton(
                 title = "ICS (calendar)",
-                subtitle = "Import to calendar apps, lossy",
+                subtitle = "Notes, timezone, completion, recurrence",
                 icon = Icons.Outlined.FileDownload,
                 enabled = !isLoading,
                 onClick = { icsExportLauncher.launch("tasks-${System.currentTimeMillis()}.ics") }
@@ -279,7 +282,7 @@ fun ImportExportScreen(
 
             FormatButton(
                 title = "CSV (spreadsheet)",
-                subtitle = "8 columns, lossy",
+                subtitle = "All 13 fields, RFC 4180 compliant",
                 icon = Icons.Outlined.FileDownload,
                 enabled = !isLoading,
                 onClick = { csvExportLauncher.launch("tasks-${System.currentTimeMillis()}.csv") }
@@ -342,8 +345,8 @@ fun ImportExportScreen(
                     )
                     Text(
                         "• JSON is lossless: all fields preserved including anchors, policies, and local time.\n" +
-                            "• ICS is lossy: loses notes, completedAt, updatedAt, policy, anchor, local time.\n" +
-                            "• CSV is lossy: 8 columns only, loses details, updatedAt, completedAt, policy, itemId.",
+                            "• ICS carries notes (DESCRIPTION), timezone (DUE;TZID), completion (COMPLETED), and recurrence via X-POCKET-* properties. Other calendar apps may ignore X-POCKET-* extensions.\n" +
+                            "• CSV now carries all 13 fields (id, itemId, title, details, dueAtLocal, timeZone, recurrence, recurrenceAnchor, isDone, createdAt, feb29Policy, updatedAt, completedAt) with RFC 4180 quoting.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

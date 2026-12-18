@@ -147,4 +147,6 @@ Use this for round-trip testing.
 - 2026-12-18 00:15 - COMPLETED DEFECT 1: Created PickerToTaskMapper, updated TasksScreen to use picker values, added UI to show selected date/time
 - 2026-12-18 00:15 - COMPLETED DEFECT 2: Fixed Feb-29 dialog to capture snapshot before showing, removed duplicate logic, cancel preserves data
 - 2026-12-18 00:15 - Committed: b821061 "Fix DEFECT 1 & 2: Picker selections and Feb-29 dialog data loss"
-- Next: Implement DEFECT 3 (CSV format - all fields, multiline parser)
+- 2026-12-18 00:30 - COMPLETED DEFECT 3: Rewrote CSV format with all 13 fields, RFC 4180 parser with multiline support
+- 2026-12-18 00:30 - Committed: dadb2af "Fix DEFECT 3: CSV format with all fields and RFC 4180 parser"
+- Next: Implement DEFECT 4 (ICS format - notes, timezone, X-POCKET-* properties)

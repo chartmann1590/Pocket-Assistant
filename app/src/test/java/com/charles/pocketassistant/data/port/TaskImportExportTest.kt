@@ -234,64 +234,43 @@ class TaskImportExportTest {
     // ---------- CSV format tests ----------
 
     @Test
-    fun `csv round-trip preserves core fields`() {
-        // Create a simple CSV with 3 tasks
+    fun `csv round-trip preserves all 13 fields`() {
+        // Create a CSV with 3 tasks using the new 13-column format
         val csv = """
-id,title,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt
-task-1,Buy milk,2026-12-18T09:00:00,America/New_York,NONE,,false,1702900000000
-task-2,Weekly sync,2026-12-20T10:30:00,Europe/Madrid,WEEKLY,2026-12-13T10:30:00,false,1702900000001
-task-3,Annual review,2027-01-01T00:00:00,America/New_York,ANNUAL,,true,1702900000002
+id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt
+task-1,csv-item-1,Buy milk,Grocery list: milk and eggs,2026-12-18T09:00:00,America/New_York,NONE,,false,1702900000000,FEB_28,1702900001000,
+task-2,csv-item-2,Weekly sync,Team standup,2026-12-20T10:30:00,Europe/Madrid,WEEKLY,2026-12-13T10:30:00,false,1702900000001,FEB_28,1702900002000,
+task-3,csv-item-3,Annual review,Performance review,2027-01-01T00:00:00,America/New_York,ANNUAL,,true,1702900000002,FEB_28,1702900003000,1702900004000
         """.trimIndent()
 
         val tasks = TaskCsvFormat.parse(csv)
         assertEquals(3, tasks.size)
 
-        // Insert all into DB
-        for (t in tasks) {
-            insertTask(
-                id = t.id,
-                title = t.title,
-                dueAt = t.dueAt,
-                isDone = t.isDone,
-                createdAt = t.createdAt,
-                recurrence = t.recurrence,
-                timeZone = t.timeZone,
-                dueAtLocal = t.dueAtLocal,
-                recurrenceAnchor = t.recurrenceAnchor,
-                feb29Policy = t.feb29Policy,
-                updatedAt = t.updatedAt,
-                completedAt = t.completedAt,
-                itemId = t.itemId,
-                details = t.details
-            )
-        }
+        // Verify all fields are preserved
+        val task1 = tasks[0]
+        assertEquals("task-1", task1.id)
+        assertEquals("csv-item-1", task1.itemId)
+        assertEquals("Buy milk", task1.title)
+        assertEquals("Grocery list: milk and eggs", task1.details)
+        assertEquals("2026-12-18T09:00:00", task1.dueAtLocal)
+        assertEquals("America/New_York", task1.timeZone)
+        assertEquals("NONE", task1.recurrence)
+        assertNull(task1.recurrenceAnchor)
+        assertEquals(false, task1.isDone)
+        assertEquals(1702900000000L, task1.createdAt)
+        assertEquals("FEB_28", task1.feb29Policy)
+        assertEquals(1702900001000L, task1.updatedAt)
+        assertNull(task1.completedAt)
 
-        val rows = queryAllTasks()
-        assertEquals(3, rows.size)
+        val task2 = tasks[1]
+        assertEquals("Weekly sync", task2.title)
+        assertEquals("2026-12-13T10:30:00", task2.recurrenceAnchor)
 
-        // CSV loses details, updatedAt, completedAt, feb29Policy, itemId
-        // Verify these are null or defaults
-        for (row in rows) {
-            assertNull(row["details"]) // CSV has no details column
-            assertNotNull(row["updatedAt"]) // CSV importer sets to System.currentTimeMillis()
-            assertNull(row["completedAt"]) // CSV has no completedAt column
-            assertEquals("FEB_28", row["feb29Policy"]) // CSV has no policy column, defaults to FEB_28
-            assertTrue((row["itemId"] as? String)?.startsWith("csv-import-") == true) // synthetic itemId
-        }
-
-        // Verify core fields are preserved
-        val task1 = rows.find { it["id"] == "task-1" }!!
-        assertEquals("Buy milk", task1["title"])
-        assertEquals("2026-12-18T09:00:00", task1["dueAtLocal"])
-        assertEquals("America/New_York", task1["timeZone"])
-        assertEquals("NONE", task1["recurrence"])
-        // SQLite stores booleans as INTEGER (0/1)
-        val isDoneVal = task1["isDone"]
-        assertTrue(isDoneVal == false || isDoneVal == 0)
-        assertEquals(1702900000000L, task1["createdAt"])
-
-        val task2 = rows.find { it["id"] == "task-2" }!!
-        assertEquals("2026-12-13T10:30:00", task2["recurrenceAnchor"]) // anchor preserved
+        val task3 = tasks[2]
+        assertEquals("Annual review", task3.title)
+        assertEquals(true, task3.isDone)
+        assertEquals("FEB_28", task3.feb29Policy)
+        assertEquals(1702900004000L, task3.completedAt)
     }
 
     @Test
@@ -326,73 +305,66 @@ task-1,Buy milk,2026-12-18T09:00:00,America/New_York,NONE
     // ---------- ICS format tests ----------
 
     @Test
-    fun `ics round-trip preserves UIDs and summaries`() {
-        // Create a simple ICS with 2 VTODOs
+    fun `ics round-trip preserves UIDs summaries and new fields`() {
+        // Create an ICS with 2 VTODOs using new format (DESCRIPTION, TZID, COMPLETED, X-POCKET-*)
         val ics = """
 BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Pocket Assistant//Tasks//EN
 BEGIN:VTODO
-UID:ics-task-1
+UID:pocket-task-1
 SUMMARY:Doctor appointment
-DUE:20261220T143000Z
+DESCRIPTION:Annual checkup with Dr. Smith\nBring insurance card
+DUE;TZID=America/New_York:20261220T143000
 DTSTAMP:20261218T090000Z
 STATUS:NEEDS-ACTION
+X-POCKET-RECURRENCE:NONE
+X-POCKET-FEB29POLICY:FEB_28
+X-POCKET-CREATEDAT:20261201T120000Z
+X-POCKET-UPDATEDAT:20261215T100000Z
 END:VTODO
 BEGIN:VTODO
-UID:ics-task-2
+UID:pocket-task-2
 SUMMARY:Team meeting
-DUE:20261221T100000Z
+DESCRIPTION:Weekly sync with engineering
+DUE;TZID=Europe/Madrid:20261221T100000
 DTSTAMP:20261218T090000Z
-RRULE:FREQ=WEEKLY
-STATUS:NEEDS-ACTION
+STATUS:COMPLETED
+COMPLETED:20261221T110000Z
+X-POCKET-RECURRENCE:WEEKLY
+X-POCKET-RECURRENCEANCHOR:20261214T100000
+X-POCKET-FEB29POLICY:FEB_28
+X-POCKET-CREATEDAT:20261101T090000Z
+X-POCKET-UPDATEDAT:20261221T110000Z
+X-POCKET-COMPLETEDAT:20261221T110000Z
 END:VTODO
 END:VCALENDAR
         """.trimIndent()
 
-        val tasks = TaskIcsFormat.parse(ics)
+        val tasks = TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
         assertEquals(2, tasks.size)
 
-        // Insert all into DB
-        for (t in tasks) {
-            insertTask(
-                id = t.id,
-                title = t.title,
-                dueAt = t.dueAt,
-                isDone = t.isDone,
-                createdAt = t.createdAt,
-                recurrence = t.recurrence,
-                timeZone = t.timeZone,
-                dueAtLocal = t.dueAtLocal,
-                recurrenceAnchor = t.recurrenceAnchor,
-                feb29Policy = t.feb29Policy,
-                updatedAt = t.updatedAt,
-                completedAt = t.completedAt,
-                itemId = t.itemId,
-                details = t.details
-            )
-        }
+        // Verify task 1
+        val task1 = tasks[0]
+        assertEquals("pocket-task-1", task1.itemId)
+        assertEquals("Doctor appointment", task1.title)
+        assertEquals("Annual checkup with Dr. Smith\nBring insurance card", task1.details)
+        assertEquals("2026-12-20T14:30:00", task1.dueAtLocal)
+        assertEquals("America/New_York", task1.timeZone)
+        assertEquals("NONE", task1.recurrence)
+        assertEquals("FEB_28", task1.feb29Policy)
+        assertEquals(false, task1.isDone)
 
-        val rows = queryAllTasks()
-        assertEquals(2, rows.size)
-
-        // ICS loses details, completedAt, updatedAt, feb29Policy, local time, anchor
-        // Verify these are null or defaults
-        for (row in rows) {
-            assertNull(row["details"]) // ICS has no notes
-            assertEquals("FEB_28", row["feb29Policy"]) // ICS has no policy, defaults to FEB_28
-            assertTrue((row["itemId"] as? String)?.startsWith("ics-import-") == true) // synthetic itemId
-            assertNull(row["recurrenceAnchor"]) // ICS has no anchor
-        }
-
-        // Verify core fields
-        val task1 = rows.find { it["id"] == "ics-task-1" }!!
-        assertEquals("Doctor appointment", task1["title"])
-        // ICS parser doesn't preserve STATUS field (not in TaskEntity)
-
-        val task2 = rows.find { it["id"] == "ics-task-2" }!!
-        assertEquals("Team meeting", task2["title"])
-        assertEquals("WEEKLY", task2["recurrence"])
+        // Verify task 2
+        val task2 = tasks[1]
+        assertEquals("pocket-task-2", task2.itemId)
+        assertEquals("Team meeting", task2.title)
+        assertEquals("Weekly sync with engineering", task2.details)
+        assertEquals("Europe/Madrid", task2.timeZone)
+        assertEquals("WEEKLY", task2.recurrence)
+        assertEquals("2026-12-14T10:00:00", task2.recurrenceAnchor)
+        assertEquals(true, task2.isDone)
+        assertNotNull(task2.completedAt)
     }
 
     @Test
@@ -402,24 +374,24 @@ BEGIN:VCALENDAR
 BEGIN:VTODO
 UID:test-daily
 SUMMARY:Daily task
-DUE:20261220T090000Z
-RRULE:FREQ=DAILY
+DUE;TZID=America/New_York:20261220T090000
+X-POCKET-RECURRENCE:DAILY
 END:VTODO
 BEGIN:VTODO
 UID:test-annual
 SUMMARY:Annual task
-DUE:20270101T000000Z
-RRULE:FREQ=YEARLY
+DUE;TZID=Europe/Madrid:20270101T000000
+X-POCKET-RECURRENCE:ANNUAL
 END:VTODO
 END:VCALENDAR
         """.trimIndent()
 
-        val tasks = TaskIcsFormat.parse(ics)
-        val daily = tasks.find { it.id == "test-daily" }!!
-        val annual = tasks.find { it.id == "test-annual" }!!
+        val tasks = TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
+        val daily = tasks.find { it.itemId == "test-daily" }!!
+        val annual = tasks.find { it.itemId == "test-annual" }!!
 
         assertEquals("DAILY", daily.recurrence)
-        assertEquals("ANNUAL", annual.recurrence) // ICS YEARLY maps to app ANNUAL
+        assertEquals("ANNUAL", annual.recurrence)
     }
 
     @Test
@@ -430,26 +402,24 @@ VERSION:2.0
 END:VCALENDAR
         """.trimIndent()
         try {
-            TaskIcsFormat.parse(noBegin)
+            TaskIcsFormat.parse(noBegin, java.time.ZoneId.systemDefault())
             assertTrue("Expected ImportFormatException", false)
         } catch (e: ImportFormatException) {
             assertTrue(e.message!!.contains("BEGIN:VCALENDAR"))
         }
         assertEquals(0, taskCount())
 
-        // Malformed: unclosed VTODO
-        val unclosed = """
+        // Malformed: no VTODO
+        val noVTODO = """
 BEGIN:VCALENDAR
-BEGIN:VTODO
-UID:test
-SUMMARY:Test
+VERSION:2.0
 END:VCALENDAR
         """.trimIndent()
         try {
-            TaskIcsFormat.parse(unclosed)
+            TaskIcsFormat.parse(noVTODO, java.time.ZoneId.systemDefault())
             assertTrue("Expected ImportFormatException", false)
         } catch (e: ImportFormatException) {
-            assertTrue(e.message!!.contains("Unclosed VTODO"))
+            assertTrue(e.message!!.contains("No VTODO"))
         }
         assertEquals(0, taskCount())
     }

@@ -54,7 +54,8 @@ object TaskCsvFormat {
      * - Inside quoted field: escape quotes by doubling them ("")
      * - Newlines inside quoted fields are preserved as-is (CRLF or LF)
      */
-    private fun csvEscape(s: String): String {
+    private fun csvEscape(s: String?): String {
+        if (s == null) return ""
         return if (s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r')) {
             "\"" + s.replace("\"", "\"\"") + "\""
         } else {
@@ -93,9 +94,9 @@ object TaskCsvFormat {
         
         val expectedColumns = if (isOldFormat) OLD_HEADER_COLUMNS else HEADER_COLUMNS
         
-        // Parse data rows
+        // Parse data rows (start after header line)
         val out = ArrayList<TaskEntity>()
-        var lineIndex = 1 // Start after header
+        var lineIndex = findLineEnd(csv, 0)
         var rowIndex = 0
         
         while (lineIndex < csv.length) {

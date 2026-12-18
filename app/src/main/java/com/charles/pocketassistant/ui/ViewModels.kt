@@ -2079,7 +2079,27 @@ class RewardsViewModel @Inject constructor(
  */
 @HiltViewModel
 class ImportExportViewModel @Inject constructor(
-    val repository: TaskRepository
+    val repository: TaskRepository,
+    private val reminderScheduler: ReminderScheduler
 ) : ViewModel() {
     // Repository is exposed directly for file operations in ImportExportScreen
+
+    /**
+     * Schedules reminders for every imported open task with a future due time
+     * (Round-2c DEFECT 5). Called after a successful import commit.
+     */
+    fun scheduleRemindersForImported(tasks: List<TaskEntity>) {
+        val now = System.currentTimeMillis()
+        for (t in tasks) {
+            val due = t.dueAt ?: continue
+            if (t.isDone || due <= now) continue
+            try {
+                reminderScheduler.schedule(
+                    reminderId = java.util.UUID.randomUUID().toString(),
+                    title = t.title,
+                    remindAt = due
+                )
+            } catch (_: Exception) { }
+        }
+    }
 }
