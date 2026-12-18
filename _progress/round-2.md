@@ -52,7 +52,10 @@ Brief: docs/BRIEF-laura.md. Tester: Sakura (real Pixel 8 Pro).
 - 12:20 Progress file committed (8981612) + pushed; CI checked again:
   Tests run 50294642707 (head 8981612) = completed/success;
   Build and release run 50294642662 (head 8981612) = completed/success.
-- 12:20 Part 1 DONE. Part 2 (import/export JSON/ICS/CSV) is the remaining work; see Next Steps below.
+- 12:30 CI verified for 53733e0 (progress file + CI record):
+  Tests run 50296553670 (head 53733e0) = completed/success;
+  Build and release run 50296554246 (head 53733e0) = completed/success.
+- 12:30 Part 1 DONE. Part 2 (import/export JSON/ICS/CSV) is the remaining work; see Next Steps below.
 
 ## Part 1 summary
 
