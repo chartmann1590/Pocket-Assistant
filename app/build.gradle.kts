@@ -169,6 +169,8 @@ dependencies {
     implementation(files("libs/litertlm-android-0.8.0-classes.jar"))
 
     testImplementation(libs.junit)
+    // Plain-SQLite harness for the real Room migration test (non-Android JVM).
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.hilt.android.testing)

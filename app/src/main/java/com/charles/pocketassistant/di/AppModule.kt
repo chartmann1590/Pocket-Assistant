@@ -58,11 +58,27 @@ object AppModule {
         }
     }
 
+    /**
+     * Round-1 migration: adds recurrence/timeZone/dueAtLocal/feb29Policy/
+     * updatedAt/completedAt to `tasks`. Non-destructive — only ALTER TABLE ADD
+     * COLUMN statements (see [com.charles.pocketassistant.data.db.TaskSchemaSql]).
+     * Backfill: updatedAt = createdAt (rows were never edited before this
+     * version), completedAt stays NULL, recurrence stays 'NONE' via column
+     * default, dueAtLocal/timeZone stay NULL (legacy rows keep their epoch-millis
+     * dueAt, which DirectAnswerEngine and the queries still read).
+     */
+    private val migration2To3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            com.charles.pocketassistant.data.db.TaskSchemaSql.ALTER_TASKS_V2_TO_V3.forEach { db.execSQL(it) }
+            db.execSQL("UPDATE `tasks` SET `updatedAt` = `createdAt` WHERE `updatedAt` = 0")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDb(@ApplicationContext context: Context): PocketAssistantDatabase =
         Room.databaseBuilder(context, PocketAssistantDatabase::class.java, "pocket_assistant.db")
-            .addMigrations(migration1To2)
+            .addMigrations(migration1To2, migration2To3)
             .build()
 
     @Provides fun provideItemDao(db: PocketAssistantDatabase): ItemDao = db.itemDao()
