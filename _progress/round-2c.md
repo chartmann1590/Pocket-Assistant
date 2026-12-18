@@ -326,3 +326,17 @@ Properties per VTODO:
 - The substantive head b97e2fa already passed both workflows (runs above).
 - No code changes since those green runs; this round is a formality.
 - Per the two-check limit, no further CI polling is done.
+
+## CI result for final head 0ae584a
+
+- Run 50399439866 "Build and release": success, head 0ae584a
+- Run 50399439819 "Tests": success, head 0ae584a
+- The docs-only pushes (9ead707, 0ae584a) did not change any code; CI is green on the final pushed head.
+- Intermediate round (9ead707) was auto-cancelled by the newer push; not a failure.
+
+## FINAL STATUS
+
+- Branch: laura/offline-ai-tasks, head 0ae584a, pushed to origin, in sync.
+- All 5 defects fixed (DEFECTS 1-5), 112 unit tests green, all gradle gates green.
+- CI green on final head. Nothing merged to master, nothing submitted to Play, no emails sent.
+- Next step outside this agent: Sakura's device pass on Pixel 8 Pro (steps in this file).
