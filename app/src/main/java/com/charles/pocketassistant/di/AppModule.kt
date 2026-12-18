@@ -74,11 +74,25 @@ object AppModule {
         }
     }
 
+    /**
+     * Round-2 migration: adds `recurrenceAnchor` to `tasks` (nullable TEXT,
+     * NULL for one-off tasks). Backfill: recurrenceAnchor = dueAtLocal for
+     * rows where recurrence != 'NONE', so the pre-v4 dueAtLocal (which was
+     * used as the anchor) is preserved for existing recurring tasks.
+     * One-off tasks (recurrence = 'NONE') keep NULL.
+     */
+    private val migration3To4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(com.charles.pocketassistant.data.db.TaskSchemaSql.ALTER_TASKS_V3_TO_V4)
+            db.execSQL(com.charles.pocketassistant.data.db.TaskSchemaSql.BACKFILL_RECURRENCE_ANCHOR_V3_TO_V4)
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDb(@ApplicationContext context: Context): PocketAssistantDatabase =
         Room.databaseBuilder(context, PocketAssistantDatabase::class.java, "pocket_assistant.db")
-            .addMigrations(migration1To2, migration2To3)
+            .addMigrations(migration1To2, migration2To3, migration3To4)
             .build()
 
     @Provides fun provideItemDao(db: PocketAssistantDatabase): ItemDao = db.itemDao()

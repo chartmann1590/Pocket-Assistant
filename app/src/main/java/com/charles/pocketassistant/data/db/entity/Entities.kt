@@ -56,8 +56,21 @@ data class TaskEntity(
     val recurrence: String = "NONE",
     /** IANA time-zone id (e.g. "America/New_York") for the wall-time anchor. Null = device default. */
     val timeZone: String? = null,
-    /** Wall-time anchor with seconds, e.g. "2027-03-15T09:00:00". Canonical for recurring tasks. */
+    /**
+     * Current occurrence of a recurring task: ISO local date-time with seconds,
+     * e.g. "2027-03-15T09:00:00". This is what Upcoming/Today show; completing a
+     * recurring task advances it to the next occurrence. Null for one-off tasks.
+     */
     val dueAtLocal: String? = null,
+    /**
+     * Round-2 anchor column: the UNMUTABLE wall-time anchor of a recurring task
+     * (full ISO local date-time with seconds, e.g. "2028-02-29T17:29:29").
+     * Occurrences are always computed from this value, never from [dueAtLocal],
+     * so completing a task can never erode the anchor (the round-1 bug). Null
+     * means "anchor is [dueAtLocal]" for rows created before this column.
+     * Stored NULL for one-off (recurrence=NONE) tasks.
+     */
+    val recurrenceAnchor: String? = null,
     /** Policy for ANNUAL anchors on Feb 29: stored as [com.charles.pocketassistant.data.recurrence.Feb29Policy] enum name. */
     val feb29Policy: String = "FEB_28",
     /** Last modification timestamp; updated by setDone and any recurring-advance write. */
