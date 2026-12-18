@@ -61,7 +61,35 @@ class TaskRepository @Inject constructor(
     suspend fun getUpcomingReminders(from: Long = System.currentTimeMillis(), limit: Int = 10) =
         reminderDao.getUpcoming(from, limit)
     suspend fun addTask(task: TaskEntity) = taskDao.upsert(task)
-    suspend fun setDone(taskId: String, isDone: Boolean) = taskDao.setDone(taskId, isDone)
+
+    /**
+     * Mark a task done/undone with timestamp bookkeeping. For a recurring task
+     * (recurrence != NONE) completing it also advances dueAt/dueAtLocal to the
+     * next occurrence computed from the unchanged anchor (month/day + wall time
+     * + zone + Feb-29 policy); the anchor itself is never mutated.
+     */
+    suspend fun setDone(taskId: String, isDone: Boolean) {
+        val now = System.currentTimeMillis()
+        val task = taskDao.getById(taskId) ?: return
+        val completedAt = if (isDone) now else null
+        taskDao.setDone(taskId, isDone, now, completedAt)
+        val recurrence = com.charles.pocketassistant.data.recurrence.Recurrence.fromName(task.recurrence)
+        if (isDone && recurrence != com.charles.pocketassistant.data.recurrence.Recurrence.NONE) {
+            val next = com.charles.pocketassistant.data.recurrence.RecurrenceEngine.advanceAfterCompletion(
+                recurrence = recurrence,
+                dueAtLocal = task.dueAtLocal,
+                timeZone = task.timeZone,
+                completedAtMillis = now,
+                feb29Policy = com.charles.pocketassistant.data.recurrence.Feb29Policy.fromName(task.feb29Policy)
+            )
+            if (next != null) {
+                val nextLocal = com.charles.pocketassistant.data.recurrence.RecurrenceEngine
+                    .millisToLocalString(next, task.timeZone)
+                taskDao.updateRecurringDueAt(taskId, next, nextLocal, now)
+            }
+        }
+    }
+
     suspend fun addReminder(reminder: ReminderEntity) = reminderDao.upsert(reminder)
 }
 
