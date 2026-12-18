@@ -83,6 +83,9 @@ interface TaskDao {
     @Query("UPDATE tasks SET dueAt = :dueAt, dueAtLocal = :dueAtLocal, updatedAt = :updatedAt WHERE id = :taskId")
     suspend fun updateRecurringDueAt(taskId: String, dueAt: Long?, dueAtLocal: String?, updatedAt: Long)
 
+    @Query("UPDATE tasks SET recurrence = :recurrence, timeZone = :timeZone, dueAt = :dueAt, dueAtLocal = :dueAtLocal, feb29Policy = :feb29Policy, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateRecurrence(taskId: String, recurrence: String, timeZone: String?, dueAt: Long?, dueAtLocal: String?, feb29Policy: String, updatedAt: Long)
+
     @Query("SELECT * FROM tasks WHERE id = :taskId LIMIT 1")
     suspend fun getById(taskId: String): TaskEntity?
 
