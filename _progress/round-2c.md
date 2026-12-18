@@ -318,3 +318,11 @@ Properties per VTODO:
 - Run 50395761241 "Build and release": success, head b97e2fa
 - Both workflows green on the exact pushed head; no further CI checks needed.
 - Branch laura/offline-ai-tasks is complete and pushed; nothing merged to master.
+
+## Note: docs-only push triggered a second CI round
+
+- Commit 9ead707 "Record CI results" was a docs-only change; it triggered
+  runs 50398652849 (Tests) and 50398653301 (Build and release) on head 9ead707.
+- The substantive head b97e2fa already passed both workflows (runs above).
+- No code changes since those green runs; this round is a formality.
+- Per the two-check limit, no further CI polling is done.
