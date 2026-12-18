@@ -23,6 +23,8 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +37,10 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import com.charles.pocketassistant.data.db.entity.TaskEntity
+import com.charles.pocketassistant.data.recurrence.Feb29Policy
 import com.charles.pocketassistant.data.recurrence.Recurrence
 import com.charles.pocketassistant.ui.TasksViewModel
 import com.charles.pocketassistant.ui.components.SimpleInput
@@ -75,6 +81,13 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     var newTask by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf(Recurrence.NONE) }
     var showRepeatMenu by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var selectedDate by remember { mutableStateOf(java.time.LocalDate.now()) }
+    var selectedHour by remember { mutableStateOf(12) }
+    var selectedMinute by remember { mutableStateOf(0) }
+    var showFeb29PolicyDialog by remember { mutableStateOf(false) }
+    var pendingFeb29Policy by remember { mutableStateOf<Feb29Policy?>(null) }
     val tabs = listOf("Today", "Upcoming", "Done")
     val repeatLabels = mapOf(
         Recurrence.NONE to "Once",
@@ -178,20 +191,34 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             }
                         }
                     }
+                    IconButton(onClick = { showDatePicker = true }) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Pick date",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(
                         onClick = {
                             if (newTask.isNotBlank()) {
+                                val now = java.time.LocalDateTime.now().withNano(0)
+                                val zoneId = java.time.ZoneId.systemDefault().id
                                 if (repeat == Recurrence.NONE) {
                                     vm.addManualTask(newTask)
                                 } else {
-                                    val now = java.time.LocalDateTime.now().withNano(0)
-                                    val zoneId = java.time.ZoneId.systemDefault().id
-                                    vm.addRecurringTask(
-                                        title = newTask,
-                                        dueAtLocal = now.format(ISO_SECONDS),
-                                        timeZone = zoneId,
-                                        recurrence = repeat
-                                    )
+                                    val dueAtLocal = now.format(ISO_SECONDS)
+                                    // Check if date is Feb 29 and recurrence is ANNUAL
+                                    if (repeat == Recurrence.ANNUAL && selectedDate.monthValue == 2 && selectedDate.dayOfMonth == 29) {
+                                        pendingFeb29Policy = Feb29Policy.FEB_28
+                                        showFeb29PolicyDialog = true
+                                    } else {
+                                        vm.addRecurringTask(
+                                            title = newTask,
+                                            dueAtLocal = dueAtLocal,
+                                            timeZone = zoneId,
+                                            recurrence = repeat
+                                        )
+                                    }
                                 }
                                 newTask = ""
                                 repeat = Recurrence.NONE
@@ -230,6 +257,124 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         )
                     }
                     item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
+        }
+    }
+
+    // Date picker dialog
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            selectedDate = java.time.Instant.ofEpochMilli(millis)
+                                .atZone(java.time.ZoneId.of("UTC"))
+                                .toLocalDate()
+                        }
+                        showDatePicker = false
+                        showTimePicker = true
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    // Time picker dialog
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = selectedHour,
+            initialMinute = selectedMinute,
+            is24Hour = false
+        )
+        DatePickerDialog(
+            onDismissRequest = { showTimePicker = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        selectedHour = timePickerState.hour
+                        selectedMinute = timePickerState.minute
+                        showTimePicker = false
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            TimePicker(state = timePickerState)
+        }
+    }
+
+    // Feb-29 policy dialog for ANNUAL recurrence on Feb 29
+    if (showFeb29PolicyDialog) {
+        DatePickerDialog(
+            onDismissRequest = { showFeb29PolicyDialog = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val policy = pendingFeb29Policy ?: Feb29Policy.FEB_28
+                        val now = java.time.LocalDateTime.now().withNano(0)
+                        val zoneId = java.time.ZoneId.systemDefault().id
+                        vm.addRecurringTask(
+                            title = newTask,
+                            dueAtLocal = now.format(ISO_SECONDS),
+                            timeZone = zoneId,
+                            recurrence = repeat,
+                            feb29Policy = policy
+                        )
+                        newTask = ""
+                        repeat = Recurrence.NONE
+                        showFeb29PolicyDialog = false
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showFeb29PolicyDialog = false }) { Text("Cancel") }
+            }
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "This task is set for February 29. How should we handle non-leap years?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Feb29Policy.entries.forEach { policy ->
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            pendingFeb29Policy = policy
+                            showFeb29PolicyDialog = false
+                            val now = java.time.LocalDateTime.now().withNano(0)
+                            val zoneId = java.time.ZoneId.systemDefault().id
+                            vm.addRecurringTask(
+                                title = newTask,
+                                dueAtLocal = now.format(ISO_SECONDS),
+                                timeZone = zoneId,
+                                recurrence = repeat,
+                                feb29Policy = policy
+                            )
+                            newTask = ""
+                            repeat = Recurrence.NONE
+                        }
+                    ) {
+                        Text(
+                            when (policy) {
+                                Feb29Policy.FEB_28 -> "Use February 28"
+                                Feb29Policy.MAR_1 -> "Use March 1"
+                                Feb29Policy.SKIP -> "Skip the year"
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -295,6 +440,20 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
                         color = if (!task.isDone && task.dueAt < System.currentTimeMillis())
                             MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (task.recurrence != "NONE") {
+                    val recLabel = when (Recurrence.fromName(task.recurrence)) {
+                        Recurrence.DAILY -> "Daily"
+                        Recurrence.WEEKLY -> "Weekly"
+                        Recurrence.MONTHLY -> "Monthly"
+                        Recurrence.ANNUAL -> "Annually"
+                        else -> task.recurrence
+                    }
+                    Text(
+                        "Repeats: $recLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

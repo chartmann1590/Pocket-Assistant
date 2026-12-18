@@ -20,6 +20,7 @@ import com.charles.pocketassistant.data.db.entity.ChatMessageEntity
 import com.charles.pocketassistant.data.db.entity.ItemEntity
 import com.charles.pocketassistant.data.db.entity.ReminderEntity
 import com.charles.pocketassistant.data.db.entity.TaskEntity
+import com.charles.pocketassistant.data.recurrence.Feb29Policy
 import com.charles.pocketassistant.data.recurrence.Recurrence
 import com.charles.pocketassistant.data.recurrence.RecurrenceEngine
 import com.charles.pocketassistant.data.repository.AiRepository
@@ -1714,12 +1715,16 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
      * Add a recurring task with a due date and recurrence pattern.
      * [dueAtLocal] is ISO local date-time with seconds, e.g. "2027-03-15T09:00:00".
      * [timeZone] is an IANA id, e.g. "America/New_York".
+     * [recurrenceAnchor] is the immutable wall-time anchor; if null, defaults to [dueAtLocal].
+     * [feb29Policy] is the policy for Feb-29 anchors; defaults to FEB_28.
      */
     fun addRecurringTask(
         title: String,
         dueAtLocal: String,
         timeZone: String,
-        recurrence: Recurrence
+        recurrence: Recurrence,
+        recurrenceAnchor: String? = null,
+        feb29Policy: Feb29Policy = Feb29Policy.FEB_28
     ) = viewModelScope.launch {
         if (title.isBlank()) return@launch
         val dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone)
@@ -1734,7 +1739,9 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
                 createdAt = System.currentTimeMillis(),
                 recurrence = recurrence.name,
                 timeZone = timeZone,
-                dueAtLocal = dueAtLocal
+                dueAtLocal = dueAtLocal,
+                recurrenceAnchor = recurrenceAnchor ?: dueAtLocal,
+                feb29Policy = feb29Policy.name
             )
         )
     }
