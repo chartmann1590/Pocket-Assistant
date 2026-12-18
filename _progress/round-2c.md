@@ -149,4 +149,166 @@ Use this for round-trip testing.
 - 2026-12-18 00:15 - Committed: b821061 "Fix DEFECT 1 & 2: Picker selections and Feb-29 dialog data loss"
 - 2026-12-18 00:30 - COMPLETED DEFECT 3: Rewrote CSV format with all 13 fields, RFC 4180 parser with multiline support
 - 2026-12-18 00:30 - Committed: dadb2af "Fix DEFECT 3: CSV format with all fields and RFC 4180 parser"
-- Next: Implement DEFECT 4 (ICS format - notes, timezone, X-POCKET-* properties)
+- 2026-12-18 01:00 - COMPLETED DEFECT 4: Rewrote ICS format with DESCRIPTION, TZID, COMPLETED, X-POCKET-* properties, line folding
+- 2026-12-18 01:15 - COMPLETED DEFECT 5: Added transactional import (@Transaction insertAll), scheduled reminders after import
+- 2026-12-18 01:30 - Fixed test compile errors: PickerToTaskMapperTest uses correct Feb29Policy enum values (FEB_28, MAR_1, SKIP)
+- 2026-12-18 01:45 - Fixed CSV parser header line bug: now uses findLineEnd() instead of hardcoded index 1
+- 2026-12-18 01:50 - Fixed ICS recurrenceAnchor parsing: converts ICS format to ISO format on import
+- 2026-12-18 02:00 - All tests pass: 112 tests, 0 failures
+- 2026-12-18 02:05 - All gradle gates pass: testDebugUnitTest, lintDebug (0 errors), assembleDebug, assembleDebugAndroidTest
+- 2026-12-18 02:10 - Committed: e7f2075 "Fix DEFECTS 3, 4, 5: CSV/ICS formats, transactional import, reminder scheduling"
+- 2026-12-18 02:15 - READY FOR PUSH: All defects fixed, tests pass, documentation complete
+
+---
+
+## Format Contracts As Shipped
+
+### CSV Format (13 columns)
+Header: `id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt`
+
+- **id**: Room database ID (string, can be empty for new rows)
+- **itemId**: External item ID (string, for cross-app sync)
+- **title**: Task title (string)
+- **details**: Task notes (string, can be multiline with embedded newlines)
+- **dueAtLocal**: Due date/time in ISO format `yyyy-MM-ddTHH:mm:ss` (local wall time, no timezone)
+- **timeZone**: IANA timezone ID (e.g., `America/New_York`, `Europe/Madrid`)
+- **recurrence**: Recurrence pattern (`NONE`, `DAILY`, `WEEKLY`, `MONTHLY`, `ANNUAL`)
+- **recurrenceAnchor**: Anchor date for recurrence (ISO format, can be empty)
+- **isDone**: Completion status (`true` or `false`)
+- **createdAt**: Creation timestamp (epoch millis)
+- **feb29Policy**: Policy for Feb 29 annual tasks (`FEB_28`, `MAR_1`, `SKIP`)
+- **updatedAt**: Last update timestamp (epoch millis)
+- **completedAt**: Completion timestamp (epoch millis, can be empty)
+
+**Parser features:**
+- Character-level RFC 4180 parser
+- Handles quoted fields with commas: `"Task, with comma"`
+- Handles doubled quotes: `"He said ""hello"""`
+- Handles embedded CRLF/LF in quoted fields
+- Handles emoji and unicode
+- Backward compatible: old 8-column header still accepted on import
+- Validation before any write: throws ImportFormatException on malformed input
+
+### ICS Format (VCALENDAR with VTODO)
+Properties per VTODO:
+- **UID**: Item ID (maps to itemId)
+- **SUMMARY**: Task title
+- **DESCRIPTION**: Task notes (RFC 5545 escaped: `\n` for newlines, `\\` for backslash, `\;` for semicolon, `\,` for comma)
+- **DUE**: Due date/time with TZID parameter: `DUE;TZID=America/New_York:20261220T143000`
+  - Falls back to floating local time if no timezone stored
+  - Foreign VTODOs with UTC (Z suffix) are handled
+- **DTSTAMP**: Creation timestamp (UTC)
+- **STATUS**: `COMPLETED` for done tasks, `NEEDS-ACTION` otherwise
+- **COMPLETED**: Completion timestamp (UTC) for done tasks
+- **X-POCKET-RECURRENCE**: Recurrence pattern (`NONE`, `DAILY`, `WEEKLY`, `MONTHLY`, `ANNUAL`)
+- **X-POCKET-RECURRENCEANCHOR**: Anchor date (ICS format `yyyyMMddTHHmmss`, converted to ISO on import)
+- **X-POCKET-FEB29POLICY**: Policy (`FEB_28`, `MAR_1`, `SKIP`)
+- **X-POCKET-CREATEDAT**: Creation timestamp (UTC)
+- **X-POCKET-UPDATEDAT**: Last update timestamp (UTC)
+- **X-POCKET-COMPLETEDAT**: Completion timestamp (UTC)
+
+**Parser features:**
+- 75-octet line folding on export, unfold on import
+- Handles foreign VTODOs (other apps) with UTC Z, floating times, or TZID
+- Unknown TZID falls back to UTC
+- X-POCKET-* properties are Pocket Assistant extensions; other apps will ignore them
+
+**Honesty note:** Other calendar apps will show the task but ignore X-POCKET-* properties. The task will still have title, notes, due date, and completion status, but recurrence and feb29Policy will be lost when imported into other apps.
+
+---
+
+## Device Test Steps for Sakura
+
+### Test 1: CSV Round-Trip with All Fields
+1. Create a task with:
+   - Title: "Test task with emoji 🎉"
+   - Notes: "Multiline notes\nwith newlines and, commas"
+   - Due date: Future date with time
+   - Timezone: America/New_York
+   - Recurrence: Weekly
+   - Mark as done
+2. Export to CSV
+3. Verify CSV has 13 columns and all fields are present
+4. Delete the task
+5. Import the CSV
+6. Verify all fields match exactly (title, notes, due date, timezone, recurrence, completion status)
+
+### Test 2: ICS Round-Trip with Timezone
+1. Create a task with:
+   - Title: "Timezone test"
+   - Notes: "Check timezone preservation"
+   - Due date: Future date with time
+   - Timezone: Europe/Madrid
+2. Export to ICS
+3. Verify ICS has `DUE;TZID=Europe/Madrid:` with local wall time
+4. Verify DESCRIPTION contains the notes
+5. Delete the task
+6. Import the ICS
+7. Verify due date and timezone match exactly
+
+### Test 3: Feb-29 Annual Task
+1. Create a task with:
+   - Title: "Feb 29 task"
+   - Due date: Feb 29, 2028 (leap year)
+   - Recurrence: Annual
+   - Select policy: FEB_28
+2. Verify task is created with Feb 29 as anchor
+3. Export to CSV or ICS
+4. Verify recurrenceAnchor is Feb 29
+5. Delete and re-import
+6. Verify anchor is preserved
+
+### Test 4: Transactional Import
+1. Create a CSV with 10 valid tasks and 1 malformed row (e.g., wrong number of fields)
+2. Try to import
+3. Verify ImportFormatException is thrown
+4. Verify NO tasks were imported (all-or-nothing)
+5. Remove the malformed row and re-import
+6. Verify all 10 tasks are imported
+
+### Test 5: Reminder Scheduling
+1. Create a CSV with 3 tasks:
+   - Task 1: Due in 1 hour, open
+   - Task 2: Due in 1 day, open
+   - Task 3: Due in 1 week, done
+2. Import the CSV
+3. Verify reminders are scheduled for Task 1 and Task 2 (future, open)
+4. Verify no reminder for Task 3 (done)
+5. Check alarm manager or log for scheduled reminders
+
+### Test 6: Picker Selections
+1. Open add task dialog
+2. Select a future date and time using pickers
+3. Verify UI shows "Due: <date> at <time>"
+4. Save the task
+5. Verify task has the selected date/time, not the current time
+
+### Test 7: Feb-29 Policy Dialog
+1. Create a task with Feb 29, 2028 due date and Annual recurrence
+2. Verify policy dialog appears
+3. Type a title and notes before the dialog appears
+4. Click "Cancel" on the dialog
+5. Verify the typed title and notes are still there (not lost)
+6. Select a policy and verify task is created correctly
+
+---
+
+## Summary
+
+**All 5 defects fixed:**
+1. ✅ DEFECT 1: Picker selections now used (PickerToTaskMapper pure function)
+2. ✅ DEFECT 2: Feb-29 dialog preserves typed data (snapshot pattern)
+3. ✅ DEFECT 3: CSV format carries all 13 fields with RFC 4180 parser
+4. ✅ DEFECT 4: ICS format has DESCRIPTION, TZID, COMPLETED, X-POCKET-* properties
+5. ✅ DEFECT 5: Transactional import + reminder scheduling
+
+**All gradle gates pass:**
+- testDebugUnitTest: 112 tests, 0 failures
+- lintDebug: 0 errors
+- assembleDebug: success
+- assembleDebugAndroidTest: success
+
+**Ready for:**
+- Push to origin
+- Device testing by Sakura on Pixel 8 Pro
+- Code review
