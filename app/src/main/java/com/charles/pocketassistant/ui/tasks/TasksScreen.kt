@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Card
@@ -112,6 +113,15 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             "$count ${tabs[tab].lowercase()} tasks",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { nav.navigate("import_export") }) {
+                        Icon(
+                            Icons.Outlined.FileDownload,
+                            contentDescription = "Import / Export",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

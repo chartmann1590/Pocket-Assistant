@@ -2072,3 +2072,14 @@ class RewardsViewModel @Inject constructor(
         adManager.loadRewarded()
     }
 }
+
+/**
+ * ViewModel for import/export operations.
+ * Exposes TaskRepository for SAF-based file operations.
+ */
+@HiltViewModel
+class ImportExportViewModel @Inject constructor(
+    val repository: TaskRepository
+) : ViewModel() {
+    // Repository is exposed directly for file operations in ImportExportScreen
+}

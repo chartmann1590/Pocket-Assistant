@@ -77,6 +77,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE isDone = 0 ORDER BY COALESCE(dueAt, createdAt) ASC LIMIT :limit")
     suspend fun getOpen(limit: Int): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks ORDER BY createdAt ASC")
+    suspend fun getAll(): List<TaskEntity>
+
     @Query("UPDATE tasks SET isDone = :isDone, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :taskId")
     suspend fun setDone(taskId: String, isDone: Boolean, updatedAt: Long, completedAt: Long?)
 
@@ -91,6 +94,9 @@ interface TaskDao {
 
     @Query("DELETE FROM tasks WHERE itemId = :itemId")
     suspend fun deleteByItemId(itemId: String)
+
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAll()
 }
 
 @Dao

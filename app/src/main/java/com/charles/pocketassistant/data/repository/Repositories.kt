@@ -62,6 +62,12 @@ class TaskRepository @Inject constructor(
         reminderDao.getUpcoming(from, limit)
     suspend fun addTask(task: TaskEntity) = taskDao.upsert(task)
 
+    /** Snapshot of every task (used by import/export). */
+    suspend fun getAll(): List<TaskEntity> = taskDao.getAll()
+
+    /** Remove every task (used by import rollback helpers and tests). */
+    suspend fun deleteAllTasks() = taskDao.deleteAll()
+
     /**
      * Mark a task done/undone with timestamp bookkeeping. For a recurring task
      * (recurrence != NONE) completing it leaves it OPEN (isDone=false), records
