@@ -312,3 +312,9 @@ Properties per VTODO:
 - Push to origin
 - Device testing by Sakura on Pixel 8 Pro
 - Code review
+## CI result (checked twice, both green)
+
+- Run 50395761057 "Tests": success, head b97e2fa
+- Run 50395761241 "Build and release": success, head b97e2fa
+- Both workflows green on the exact pushed head; no further CI checks needed.
+- Branch laura/offline-ai-tasks is complete and pushed; nothing merged to master.
