@@ -17,11 +17,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,12 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import com.charles.pocketassistant.data.db.entity.TaskEntity
+import com.charles.pocketassistant.data.recurrence.Recurrence
 import com.charles.pocketassistant.ui.TasksViewModel
 import com.charles.pocketassistant.ui.components.SimpleInput
 import com.charles.pocketassistant.ui.theme.LocalExtendedColors
 import java.text.SimpleDateFormat
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
+
+private val ISO_SECONDS: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +73,16 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     val done by vm.done.collectAsState()
     var tab by remember { mutableStateOf(0) }
     var newTask by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf(Recurrence.NONE) }
+    var showRepeatMenu by remember { mutableStateOf(false) }
     val tabs = listOf("Today", "Upcoming", "Done")
+    val repeatLabels = mapOf(
+        Recurrence.NONE to "Once",
+        Recurrence.DAILY to "Daily",
+        Recurrence.WEEKLY to "Weekly",
+        Recurrence.MONTHLY to "Monthly",
+        Recurrence.ANNUAL to "Annually"
+    )
 
     Scaffold(
         topBar = {
@@ -136,11 +153,48 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         { newTask = it },
                         Modifier.weight(1f)
                     )
+                    Box {
+                        IconButton(onClick = { showRepeatMenu = true }) {
+                            Icon(
+                                Icons.Default.Repeat,
+                                contentDescription = "Repeat: ${repeatLabels[repeat]}",
+                                tint = if (repeat == Recurrence.NONE)
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showRepeatMenu,
+                            onDismissRequest = { showRepeatMenu = false }
+                        ) {
+                            Recurrence.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(repeatLabels[option] ?: option.name) },
+                                    onClick = {
+                                        repeat = option
+                                        showRepeatMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                     IconButton(
                         onClick = {
                             if (newTask.isNotBlank()) {
-                                vm.addManualTask(newTask)
+                                if (repeat == Recurrence.NONE) {
+                                    vm.addManualTask(newTask)
+                                } else {
+                                    val now = java.time.LocalDateTime.now().withNano(0)
+                                    val zoneId = java.time.ZoneId.systemDefault().id
+                                    vm.addRecurringTask(
+                                        title = newTask,
+                                        dueAtLocal = now.format(ISO_SECONDS),
+                                        timeZone = zoneId,
+                                        recurrence = repeat
+                                    )
+                                }
                                 newTask = ""
+                                repeat = Recurrence.NONE
                             }
                         }
                     ) {
