@@ -142,6 +142,11 @@ Test counts read from `app/build/test-results/testDebugUnitTest/TEST-*.xml`:
 - `assembleDebugAndroidTest` compiles the Hilt + Compose UI test sources (the Sakura
   androidTest suite) — they are not *run* locally (no device here).
 
+**CI (branch pushed 2026-12-18, checked twice):**
+
+- **Tests** — run 50246319869 — **success** (10m 32s).
+- **Build and release** — run 50246319941 — **success** (4m 52s).
+
 Not verified locally (no device in this environment): the app running on a Pixel,
 the migration on a real installed database, and any visual/UI behaviour. Those are
 Sakura's steps below.
