@@ -284,18 +284,11 @@ class AlarmRingService : android.app.Service() {
         val dismissIntent = actionIntent(this, taskId, snooze = false)
         val snoozeIntent = actionIntent(this, taskId, snooze = true)
 
-        // Round-3b defect 4: full-screen intent ONLY when the user may actually
+        // Round-3c defect A: full-screen intent ONLY when the user may actually
         // show it. On API 34+ check canUseFullScreenIntent(); below 34 the
-        // permission is install-time but the ring service still respects the
-        // user's SettingsStore.alarmFullScreenIntent preference (wired honestly
-        // here; previously that preference was dead code). When denied, the
-        // notification stays a heads-up with Dismiss/Snooze actions, and
-        // [AlarmReceiver] still starts the ring service, so sound + vibration
-        // happen either way.
-        val fullScreenAllowed = AlarmActivity.canShowFullScreen(this) &&
-            runCatching {
-                kotlinx.coroutines.runBlocking { SettingsStore(this@AlarmRingService).alarmFullScreenIntent() }
-            }.getOrDefault(true)
+        // permission is install-time. The system permission already lets the user
+        // turn full-screen intents off, so no additional app preference is needed.
+        val fullScreenAllowed = AlarmActivity.canShowFullScreen(this)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(getString(R.string.alarm_notification_title, title))

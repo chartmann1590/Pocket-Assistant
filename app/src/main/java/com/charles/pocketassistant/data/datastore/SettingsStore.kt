@@ -39,13 +39,7 @@ data class UserSettings(
     val alarmSoundEnabled: Boolean = true,
     val alarmVibrateEnabled: Boolean = true,
     /** Snooze length in minutes; round-3 spec default 10. */
-    val alarmSnoozeMinutes: Int = 10,
-    /**
-     * When false the app only shows heads-up notifications instead of ringing.
-     * Flipped from the full-screen-intent permission row in settings; never
-     * claimed as granted unless the OS check passed.
-     */
-    val alarmFullScreenIntent: Boolean = false
+    val alarmSnoozeMinutes: Int = 10
 )
 
 fun UserSettings.isOllamaConfigured(): Boolean =
@@ -82,7 +76,6 @@ class SettingsStore(private val context: Context) {
         val alarmSoundEnabled = booleanPreferencesKey("alarmSoundEnabled")
         val alarmVibrateEnabled = booleanPreferencesKey("alarmVibrateEnabled")
         val alarmSnoozeMinutes = intPreferencesKey("alarmSnoozeMinutes")
-        val alarmFullScreenIntent = booleanPreferencesKey("alarmFullScreenIntent")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -108,8 +101,7 @@ class SettingsStore(private val context: Context) {
             alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
             alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
             alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
-            alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10,
-            alarmFullScreenIntent = prefs[Keys.alarmFullScreenIntent] ?: false
+            alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10
         )
     }
 
@@ -137,8 +129,7 @@ class SettingsStore(private val context: Context) {
                 alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
                 alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
                 alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
-                alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10,
-                alarmFullScreenIntent = prefs[Keys.alarmFullScreenIntent] ?: false
+                alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10
             )
             val next = transform(current)
             prefs[Keys.onboardingComplete] = next.onboardingComplete
@@ -163,7 +154,6 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.alarmSoundEnabled] = next.alarmSoundEnabled
             prefs[Keys.alarmVibrateEnabled] = next.alarmVibrateEnabled
             prefs[Keys.alarmSnoozeMinutes] = next.alarmSnoozeMinutes.coerceIn(1, 60)
-            prefs[Keys.alarmFullScreenIntent] = next.alarmFullScreenIntent
         }
     }
 
@@ -193,9 +183,6 @@ class SettingsStore(private val context: Context) {
 
     suspend fun alarmSnoozeMinutes(): Int = settings.first().alarmSnoozeMinutes
 
-    /** Round-3b defect 4: user preference for full-screen alarm UI. */
-    suspend fun alarmFullScreenIntent(): Boolean = settings.first().alarmFullScreenIntent
-
     suspend fun setAlarmsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.alarmsEnabled] = enabled }
     }
@@ -210,9 +197,5 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAlarmSnoozeMinutes(minutes: Int) {
         context.dataStore.edit { it[Keys.alarmSnoozeMinutes] = minutes.coerceIn(1, 60) }
-    }
-
-    suspend fun setAlarmFullScreenIntent(granted: Boolean) {
-        context.dataStore.edit { it[Keys.alarmFullScreenIntent] = granted }
     }
 }
