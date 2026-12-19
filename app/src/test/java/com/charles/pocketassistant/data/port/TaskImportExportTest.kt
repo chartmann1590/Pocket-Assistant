@@ -633,4 +633,197 @@ END:VCALENDAR
         }
         assertEquals(0, taskCount())
     }
+
+    // ---------- Round-2d defect fixes ----------
+
+    @Test
+    fun `ics export writes RRULE for recurring tasks and none for one-off`() {
+        val tasks = listOf(
+            com.charles.pocketassistant.data.db.entity.TaskEntity(
+                id = "t-daily", itemId = null, title = "Daily", details = null,
+                dueAt = 1703000000000L, isDone = false, createdAt = 1702900000000L,
+                recurrence = "DAILY", timeZone = "America/New_York",
+                dueAtLocal = "2026-12-20T09:00:00", recurrenceAnchor = "2026-12-20T09:00:00",
+                feb29Policy = "FEB_28", updatedAt = 1702900000000L, completedAt = null
+            ),
+            com.charles.pocketassistant.data.db.entity.TaskEntity(
+                id = "t-annual", itemId = null, title = "Annual", details = null,
+                dueAt = 1703000000000L, isDone = false, createdAt = 1702900000000L,
+                recurrence = "ANNUAL", timeZone = "America/New_York",
+                dueAtLocal = "2027-01-01T00:00:00", recurrenceAnchor = "2027-01-01T00:00:00",
+                feb29Policy = "FEB_28", updatedAt = 1702900000000L, completedAt = null
+            ),
+            com.charles.pocketassistant.data.db.entity.TaskEntity(
+                id = "t-once", itemId = null, title = "Once", details = null,
+                dueAt = 1703000000000L, isDone = false, createdAt = 1702900000000L,
+                recurrence = "NONE", timeZone = "America/New_York",
+                dueAtLocal = "2026-12-25T12:00:00", recurrenceAnchor = null,
+                feb29Policy = "FEB_28", updatedAt = 1702900000000L, completedAt = null
+            )
+        )
+        val ics = TaskIcsFormat.export(tasks)
+        // DAILY and ANNUAL get RRULE; NONE does not
+        val dailyBlock = ics.substringAfter("UID:pocket-task-t-daily").substringBefore("END:VTODO")
+        val annualBlock = ics.substringAfter("UID:pocket-task-t-annual").substringBefore("END:VTODO")
+        val onceBlock = ics.substringAfter("UID:pocket-task-t-once").substringBefore("END:VTODO")
+        assertTrue("DAILY task must have RRULE", dailyBlock.contains("RRULE:FREQ=DAILY"))
+        assertTrue("ANNUAL task must have RRULE", annualBlock.contains("RRULE:FREQ=YEARLY"))
+        assertTrue("NONE task must NOT have RRULE", !onceBlock.contains("RRULE:"))
+    }
+
+    @Test
+    fun `ics export writes BYMONTH BYMONTHDAY for feb-29 annual`() {
+        val task = com.charles.pocketassistant.data.db.entity.TaskEntity(
+            id = "t-feb29", itemId = null, title = "Feb 29 birthday", details = null,
+            dueAt = 1703000000000L, isDone = false, createdAt = 1702900000000L,
+            recurrence = "ANNUAL", timeZone = "America/New_York",
+            dueAtLocal = "2028-02-29T10:00:00", recurrenceAnchor = "2028-02-29T10:00:00",
+            feb29Policy = "FEB_28", updatedAt = 1702900000000L, completedAt = null
+        )
+        val ics = TaskIcsFormat.export(listOf(task))
+        assertTrue("Feb-29 annual must carry BYMONTH=2;BYMONTHDAY=29",
+            ics.contains("RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"))
+    }
+
+    @Test
+    fun `ics import reads RRULE when X-POCKET-RECURRENCE is absent`() {
+        val ics = """
+BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:foreign-yearly
+SUMMARY:Foreign yearly task
+DUE;TZID=Europe/Madrid:20280229T100000
+RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29
+END:VTODO
+END:VCALENDAR
+        """.trimIndent()
+        val tasks = TaskIcsFormat.parse(ics, java.time.ZoneId.of("America/New_York"))
+        assertEquals(1, tasks.size)
+        val t = tasks[0]
+        assertEquals("ANNUAL", t.recurrence)
+        assertEquals("Europe/Madrid", t.timeZone)
+        assertEquals("2028-02-29T10:00:00", t.dueAtLocal)
+    }
+
+    @Test
+    fun `ics import rejects RRULE INTERVAL greater than 1`() {
+        val ics = """
+BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:bad-interval
+SUMMARY:Every two weeks
+DUE;TZID=America/New_York:20261220T090000
+RRULE:FREQ=WEEKLY;INTERVAL=2
+END:VTODO
+END:VCALENDAR
+        """.trimIndent()
+        try {
+            TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
+            assertTrue("Expected ImportFormatException", false)
+        } catch (e: ImportFormatException) {
+            assertTrue(e.message!!.contains("INTERVAL=2"))
+        }
+        assertEquals(0, taskCount())
+    }
+
+    @Test
+    fun `ics import rejects RRULE with unsupported BY parts`() {
+        val ics = """
+BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:bad-by
+SUMMARY:Complex rule
+DUE;TZID=America/New_York:20261220T090000
+RRULE:FREQ=MONTHLY;BYDAY=1MO
+END:VTODO
+END:VCALENDAR
+        """.trimIndent()
+        try {
+            TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
+            assertTrue("Expected ImportFormatException", false)
+        } catch (e: ImportFormatException) {
+            assertTrue(e.message!!.contains("BYDAY"))
+        }
+        assertEquals(0, taskCount())
+    }
+
+    @Test
+    fun `ics import computes dueAt in task zone not device zone`() {
+        // Task is anchored to Europe/Madrid; device is America/New_York.
+        // The wall time 2027-03-15T09:00:00 belongs to Madrid, so dueAt must
+        // be the instant of 09:00 in Madrid, not 09:00 in New York.
+        val ics = """
+BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:tz-mismatch
+SUMMARY:Madrid task
+DUE;TZID=Europe/Madrid:20270315T090000
+END:VTODO
+END:VCALENDAR
+        """.trimIndent()
+        val deviceZone = java.time.ZoneId.of("America/New_York")
+        val tasks = TaskIcsFormat.parse(ics, deviceZone)
+        assertEquals(1, tasks.size)
+        val t = tasks[0]
+        assertEquals("Europe/Madrid", t.timeZone)
+        // Compute the expected instant: 2027-03-15T09:00:00 in Madrid.
+        val madrid = java.time.ZoneId.of("Europe/Madrid")
+        val expected = java.time.LocalDateTime.of(2027, 3, 15, 9, 0)
+            .atZone(madrid).toInstant().toEpochMilli()
+        assertEquals(expected, t.dueAt)
+        // And it must NOT equal the New York instant for the same wall time.
+        val nyWrong = java.time.LocalDateTime.of(2027, 3, 15, 9, 0)
+            .atZone(deviceZone).toInstant().toEpochMilli()
+        assertTrue("dueAt must not be computed in device zone", expected != nyWrong)
+    }
+
+    @Test
+    fun `ics SUMMARY unescape preserves punctuation on round-trip`() {
+        val task = com.charles.pocketassistant.data.db.entity.TaskEntity(
+            id = "t-punct", itemId = null,
+            title = "Buy milk, eggs; and bread",
+            details = null,
+            dueAt = 1703000000000L, isDone = false, createdAt = 1702900000000L,
+            recurrence = "NONE", timeZone = "America/New_York",
+            dueAtLocal = "2026-12-20T09:00:00", recurrenceAnchor = null,
+            feb29Policy = "FEB_28", updatedAt = 1702900000000L, completedAt = null
+        )
+        val ics = TaskIcsFormat.export(listOf(task))
+        val reimported = TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
+        assertEquals(1, reimported.size)
+        assertEquals("Buy milk, eggs; and bread", reimported[0].title)
+    }
+
+    @Test
+    fun `ics export keeps millis in X-POCKET-CREATEDAT and UPDATEDAT`() {
+        val task = com.charles.pocketassistant.data.db.entity.TaskEntity(
+            id = "t-millis", itemId = null, title = "Millis", details = null,
+            dueAt = null, isDone = false, createdAt = 1702900000123L,
+            recurrence = "NONE", timeZone = "America/New_York",
+            dueAtLocal = null, recurrenceAnchor = null,
+            feb29Policy = "FEB_28", updatedAt = 1702900000456L, completedAt = null
+        )
+        val ics = TaskIcsFormat.export(listOf(task))
+        val reimported = TaskIcsFormat.parse(ics, java.time.ZoneId.systemDefault())
+        assertEquals(1702900000123L, reimported[0].createdAt)
+        assertEquals(1702900000456L, reimported[0].updatedAt)
+    }
+
+    @Test
+    fun `ics round-trip 222-task dataset stays green`() {
+        // Load the 222-task dataset, export to ICS, re-import, verify counts.
+        val dataset = loadDataset222()
+        val tasks = TaskJsonFormat.parse(dataset)
+        val ics = TaskIcsFormat.export(tasks)
+        val reimported = TaskIcsFormat.parse(ics, java.time.ZoneId.of("America/New_York"))
+        assertEquals(222, reimported.size)
+        // Recurrence distribution must survive the round-trip.
+        val noneCount = reimported.count { it.recurrence == "NONE" }
+        val annualCount = reimported.count { it.recurrence == "ANNUAL" }
+        val weeklyCount = reimported.count { it.recurrence == "WEEKLY" }
+        assertEquals(116, noneCount)
+        assertEquals(77, annualCount)
+        assertEquals(29, weeklyCount)
+    }
+
 }
