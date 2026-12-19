@@ -9,7 +9,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Round-3b defect 5: USE_EXACT_ALARM removed; exact alarms are granted
+         by the user via Settings (ACTION_REQUEST_SCHEDULE_EXACT_ALARM) and the
+         app falls back to inexact alarms when denied. -->
     <!-- Round-3 alarms: vibrate on the alarm stream, ring over the lock screen. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -89,6 +91,16 @@
 
         <receiver android:name=".util.ReminderReceiver" android:exported="false" />
 
+        <!-- Round-3b defect 4: lock-screen alarm screen (full-screen intent
+             target). Not exported; launched only from within the app. -->
+        <activity
+            android:name=".alarm.AlarmActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
         <!-- Round-3 alarms: exact-alarm broadcast, ring service, dismiss/snooze
              actions, and reschedule on boot / clock / timezone changes. -->
         <service
@@ -106,7 +118,8 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <!-- Round-3b defect 9: LOCKED_BOOT_COMPLETED removed; it is
+                     not granted to non-system apps and only produced noise. -->
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <intent-filter>

@@ -1714,10 +1714,7 @@ class TasksViewModel @Inject constructor(
         // dueAt, so sync arms the NEXT occurrence (old: the stale dueAt alarm
         // was left to fire again). For done/missing rows sync cancels any
         // stale alarm. Re-opening picks the task up again through sync too.
-        com.charles.pocketassistant.alarm.AlarmScheduler.sync(
-            com.charles.pocketassistant.di.AppModule.instance(appContext),
-            task.id,
-        )
+        com.charles.pocketassistant.alarm.AlarmScheduler.sync(appContext, task.id)
     }
 
     /**
@@ -2210,10 +2207,7 @@ class ImportExportViewModel @Inject constructor(
             // recurring occurrence after now for past-due recurring tasks.
             viewModelScope.launch {
                 try {
-                    com.charles.pocketassistant.alarm.AlarmScheduler.sync(
-                        com.charles.pocketassistant.di.AppModule.instance(appContext),
-                        t.id,
-                    )
+                    com.charles.pocketassistant.alarm.AlarmScheduler.sync(appContext, t.id)
                 } catch (_: Exception) { }
             }
         }

@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.charles.pocketassistant.data.datastore.SettingsStore
@@ -45,8 +46,8 @@ object AlarmScheduler {
      */
     fun alarmRequestCode(taskId: String): Int = taskId.hashCode()
 
-    fun alarmUri(taskId: String): android.net.Uri =
-        android.net.Uri.parse("pocketassistant://alarm/${Uri.encode(taskId)}")
+    fun alarmUri(taskId: String): Uri =
+        Uri.parse("pocketassistant://alarm/${Uri.encode(taskId)}")
 
     private fun alarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {

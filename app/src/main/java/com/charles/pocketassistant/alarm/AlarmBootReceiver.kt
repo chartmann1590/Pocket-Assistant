@@ -9,7 +9,8 @@ import android.util.Log
  * Round 3: reschedules every open task alarm after events that can invalidate
  * AlarmManager state or the wall-clock mapping:
  *
- * - `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED` — alarms do not survive reboot.
+ * - `BOOT_COMPLETED` — alarms do not survive reboot. (Round-3b defect 9:
+ *   LOCKED_BOOT_COMPLETED removed; not granted to non-system apps.)
  * - `MY_PACKAGE_REPLACED` — an update can drop pending alarms.
  * - `TIME_SET` — the user (or the network) moved the clock.
  * - `TIMEZONE_CHANGED` — a DST/zone change shifts the wall-time mapping that

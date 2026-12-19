@@ -35,3 +35,11 @@ ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 - AlarmRingService: "Alarm ringing for task <id>: <title>", "Alarm tone started", "Vibration started", "Auto-stop after 300000ms — stopping alarm", "Alarm stopped for task <id>", "Failed to start alarm service"
 - AlarmActionReceiver: "Received Snooze/Dismiss for task <id>", "Task <id> snoozed until <millis> (<n> min)", "Task <id> dismissed (not completed, not deleted)", "Task <id> not found for action; nothing to do"
 - AlarmBootReceiver: "Received <action>; rescheduling task alarms"
+
+## Session log 2026-12-18
+
+- AlarmActivity.kt compile fixes done: imports cleaned (GlobalScope/Dispatchers/withContext, PocketAssistantDatabase), dueTextState resolved properly, @OptIn(DelicateCoroutinesApi::class) on class, direct ringtone Uri for MediaPlayer. `./gradlew compileDebugKotlin` passes.
+- AlarmScheduler.kt: fixed unresolved `Uri` (imported android.net.Uri, alarmUri returns Uri).
+- ViewModels.kt: fixed two sync() call sites (toggle + import) to pass Context (appContext), not the DB instance. compileDebugKotlin green.
+- Manifest: removed USE_EXACT_ALARM (defect 5), removed LOCKED_BOOT_COMPLETED (defect 9), registered .alarm.AlarmActivity (exported=false, singleInstance, showWhenLocked/turnScreenOn). processDebugMainManifest passes.
+- AlarmBootReceiver KDoc updated for removed LOCKED_BOOT_COMPLETED.
