@@ -43,6 +43,19 @@ class AlarmReceiver : BroadcastReceiver() {
                     Log.i(TAG, "Task $taskId missing or done, skipping alarm")
                     return@launch
                 }
+                // Round-3b defect 2: a recurring alarm that just fired must
+                // re-arm its next occurrence BEFORE ringing, computed from the
+                // unchanged recurrenceAnchor (row never mutated here). Without
+                // this, dismissing an annual alarm loses next year until a
+                // reboot. The task row itself is untouched — dueAtLocal only
+                // advances on completion (repository behaviour).
+                val next = withContext(Dispatchers.IO) {
+                    AlarmScheduler.nextOccurrenceFromAnchor(task, afterMillis = System.currentTimeMillis())
+                }
+                if (next != null) {
+                    AlarmScheduler.scheduleOccurrence(appContext, task, next)
+                    Log.i(TAG, "Task $taskId is recurring; armed next occurrence at $next")
+                }
                 AlarmRingService.start(appContext, task.id, task.title)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start alarm ring service", e)

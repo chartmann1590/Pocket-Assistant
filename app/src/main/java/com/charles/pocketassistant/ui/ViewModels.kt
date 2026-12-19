@@ -1709,13 +1709,15 @@ class TasksViewModel @Inject constructor(
 
     fun toggle(task: TaskEntity) = viewModelScope.launch {
         taskRepository.setDone(task.id, !task.isDone)
-        if (!task.isDone) {
-            // Re-opened -> alarm may apply again
-            com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task.copy(isDone = false))
-        } else {
-            // Completed -> cancel its alarm
-            com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
-        }
+        // Round-3b defect 1: re-read the fresh row and rebuild its alarm via
+        // sync(). For recurring tasks completion stays open with an advanced
+        // dueAt, so sync arms the NEXT occurrence (old: the stale dueAt alarm
+        // was left to fire again). For done/missing rows sync cancels any
+        // stale alarm. Re-opening picks the task up again through sync too.
+        com.charles.pocketassistant.alarm.AlarmScheduler.sync(
+            com.charles.pocketassistant.di.AppModule.instance(appContext),
+            task.id,
+        )
     }
 
     /**
@@ -2190,20 +2192,28 @@ class ImportExportViewModel @Inject constructor(
         val now = System.currentTimeMillis()
         for (t in tasks) {
             val due = t.dueAt ?: continue
-            if (t.isDone || due <= now) continue
-            try {
-                reminderScheduler.schedule(
-                    reminderId = importedReminderId(t.id, "default"),
-                    title = t.title,
-                    remindAt = due
-                )
-            } catch (_: Exception) { }
-            // Round-3: also arm the offline alarm for each future imported task.
-            // AlarmsScheduler.schedule() itself skips done/past/no-due tasks,
-            // but the guards above keep the two schedulers consistent.
+            if (t.isDone) continue
+            // Legacy in-app reminder path keeps its future-only guard (it has
+            // no recurrence model); the alarm path below handles every open
+            // task, including past-due recurring ones (round-3b defect 3).
+            if (due > now) {
+                try {
+                    reminderScheduler.schedule(
+                        reminderId = importedReminderId(t.id, "default"),
+                        title = t.title,
+                        remindAt = due
+                    )
+                } catch (_: Exception) { }
+            }
+            // Round-3b defect 3: sync() re-reads the row and arms whichever
+            // occurrence nextAlarmTime() computes — future due, or the next
+            // recurring occurrence after now for past-due recurring tasks.
             viewModelScope.launch {
                 try {
-                    com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, t)
+                    com.charles.pocketassistant.alarm.AlarmScheduler.sync(
+                        com.charles.pocketassistant.di.AppModule.instance(appContext),
+                        t.id,
+                    )
                 } catch (_: Exception) { }
             }
         }

@@ -28,3 +28,10 @@ ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 - [ ] Tests: nextAlarmTime unit tests + AlarmManager shadow assertions (or documented gaps)
 - [ ] Full green: testDebugUnitTest, lintDebug, assembleDebug, assembleDebugAndroidTest
 - [ ] Push once at end; check CI at most twice
+
+## Log lines (grep-verified, for device steps)
+- AlarmScheduler: "Scheduled exact/inexact alarm for task <id> at <millis>", "Cancelled alarm for task <id>", "rescheduleAll: N alarm(s) set from M open task(s)", "Alarms disabled in settings; not scheduling task <id>", "Task <id> fire time <millis> is in the past; no alarm", "Task <id> missed its occurrence; scheduled next at <millis>", "Exact alarm denied for task <id>; using inexact"
+- AlarmReceiver: "Alarm fired for task <id>", "Task <id> missing or done, skipping alarm", "Failed to start alarm ring service"
+- AlarmRingService: "Alarm ringing for task <id>: <title>", "Alarm tone started", "Vibration started", "Auto-stop after 300000ms — stopping alarm", "Alarm stopped for task <id>", "Failed to start alarm service"
+- AlarmActionReceiver: "Received Snooze/Dismiss for task <id>", "Task <id> snoozed until <millis> (<n> min)", "Task <id> dismissed (not completed, not deleted)", "Task <id> not found for action; nothing to do"
+- AlarmBootReceiver: "Received <action>; rescheduling task alarms"

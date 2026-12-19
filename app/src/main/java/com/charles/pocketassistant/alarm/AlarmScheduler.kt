@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Round 3: schedules and cancels the exact alarms that fire
@@ -36,14 +37,20 @@ object AlarmScheduler {
     const val TAG = "AlarmScheduler"
 
     /**
-     * PendingIntent request code for a task's alarm. Stable across reschedules.
-     * Task ids are String UUIDs, so the code is derived from the id's hashCode
-     * (same convention as [com.charles.pocketassistant.util.ReminderScheduler]).
+     * PendingIntent identity for a task's alarm: a data URI unique per task
+     * (round-3b defect 6) plus the full 32-bit hash of the task id as request
+     * code. Extras are NOT part of PendingIntent identity, so without a unique
+     * URI two tasks with colliding hashCodes would share one PendingIntent and
+     * the later schedule() would silently overwrite the earlier alarm.
      */
-    private fun alarmRequestCode(taskId: String): Int = taskId.hashCode()
+    fun alarmRequestCode(taskId: String): Int = taskId.hashCode()
+
+    fun alarmUri(taskId: String): android.net.Uri =
+        android.net.Uri.parse("pocketassistant://alarm/${Uri.encode(taskId)}")
 
     private fun alarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
+            data = alarmUri(task.id)
             putExtra(AlarmReceiver.EXTRA_TASK_ID, task.id)
             putExtra(AlarmReceiver.EXTRA_TITLE, task.title)
         }
@@ -70,12 +77,38 @@ object AlarmScheduler {
     }
 
     /**
-     * Schedules (or replaces) the alarm for one task. No-op when:
-     * - the task is done,
-     * - it has no due time,
-     * - alarms are disabled in settings, or
-     * - its effective fire time (due vs snooze marker) is in the past — a
-     *   missed alarm is not re-fired; the task still shows in Upcoming/Today.
+     * Round-3b defect 3: the single pure decision for "when (if ever) should
+     * this task alarm next?", used by [schedule], [rescheduleAll] and the
+     * import path so they can never disagree.
+     *
+     * Precedence:
+     * 1. A FUTURE snooze marker wins (the user explicitly delayed the alarm).
+     * 2. Otherwise a FUTURE due time wins.
+     * 3. Otherwise, for a recurring task, the next occurrence strictly after
+     *    [nowMillis] computed from the immutable anchor (row never mutated).
+     * 4. Otherwise null — a past one-off whose alarm already passed is not
+     *    re-fired; the task stays visible in Upcoming/Today.
+     *
+     * Pure: no Android, no Room, no clock reads beyond the argument.
+     */
+    fun nextAlarmTime(task: TaskEntity, nowMillis: Long): Long? {
+        if (task.isDone) return null
+        val snoozed = task.snoozedUntilMillis
+        if (snoozed != null && snoozed > nowMillis) return snoozed
+        val due = task.dueAt
+        if (due != null && due > nowMillis) return due
+        return nextOccurrenceFromAnchor(task, afterMillis = nowMillis)
+    }
+
+    /**
+     * Schedules (or replaces) the alarm for one task using
+     * [nextAlarmTime]. No-op when the task is done, alarms are disabled in
+     * settings, or [nextAlarmTime] is null (no due time, or a past one-off
+     * whose alarm already passed — the task still shows in Upcoming/Today).
+     *
+     * A past-due RECURRING task is not dropped: [nextAlarmTime] rolls it
+     * forward from the anchor (round-3b defect 3), so schedule() arms the
+     * next occurrence without mutating the row.
      */
     suspend fun schedule(context: Context, task: TaskEntity, settings: SettingsStore? = null) {
         val s = settings ?: SettingsStore(context)
@@ -87,26 +120,58 @@ object AlarmScheduler {
             Log.d(TAG, "Task ${task.id} is done; no alarm")
             return
         }
-        if (task.dueAt == null) {
-            Log.d(TAG, "Task ${task.id} has no due time; no alarm")
+        val fireAt = nextAlarmTime(task, System.currentTimeMillis())
+        if (fireAt == null) {
+            Log.d(TAG, "Task ${task.id} has no future alarm time (no due or past one-off); no alarm")
             return
         }
-
-        val fireAt = effectiveFireTime(task)
-        val now = System.currentTimeMillis()
-        if (fireAt <= now) {
-            Log.d(TAG, "Task ${task.id} fire time $fireAt is in the past; no alarm")
-            return
-        }
-
         setAlarm(context, task, fireAt)
     }
 
-    /** Schedules the snooze re-alarm for a task at [snoozedUntil]. */
+    /**
+     * Round-3b defect 1: re-read the task from Room and sync its alarm to the
+     * FRESH row. Use after any mutation that can change the task (complete,
+     * reopen, edit due date) — never pass a stale snapshot:
+     * - done or missing row -> cancel any pending alarm
+     * - open row -> schedule from [nextAlarmTime] (a completed recurring task
+     *   stays OPEN with an advanced dueAt, so it gets the new occurrence)
+     */
+    suspend fun sync(context: Context, taskId: String) {
+        val db = AppModule.instance(context)
+        val fresh = db.taskDao().getById(taskId)
+        if (fresh == null || fresh.isDone) {
+            cancel(context, taskId)
+            return
+        }
+        schedule(context, fresh)
+    }
+
+    /**
+     * Schedules the snooze re-alarm for a task at [snoozedUntil].
+     *
+     * Round-3b defect 2: this replaces the single fired slot — the receiver
+     * already armed the next recurrence when the alarm fired, and arming the
+     * snooze uses the same PendingIntent identity, so the snooze REPLACES the
+     * occurrence slot (no double ring). When the snoozed alarm fires,
+     * [AlarmReceiver] arms the following occurrence again.
+     */
     suspend fun scheduleSnooze(context: Context, task: TaskEntity, snoozedUntil: Long) {
         val s = SettingsStore(context)
         if (!s.alarmsEnabled()) return
         setAlarm(context, task, snoozedUntil)
+    }
+
+    /**
+     * Arms a specific occurrence instant for a task (round-3b defect 2). Used
+     * by [AlarmReceiver] after a recurring alarm fires: the next occurrence is
+     * computed read-only from the anchor and scheduled without mutating the
+     * row. The task copy only overrides `dueAt` for logging/identity; nothing
+     * is written to the database.
+     */
+    suspend fun scheduleOccurrence(context: Context, task: TaskEntity, fireAt: Long) {
+        val s = SettingsStore(context)
+        if (!s.alarmsEnabled()) return
+        setAlarm(context, task, fireAt)
     }
 
     private fun setAlarm(context: Context, task: TaskEntity, fireAt: Long) {
@@ -136,6 +201,7 @@ object AlarmScheduler {
     fun cancel(context: Context, taskId: String) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, AlarmReceiver::class.java).apply {
+            data = alarmUri(taskId)
             putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
         }
         val pendingIntent = PendingIntent.getBroadcast(
@@ -150,13 +216,14 @@ object AlarmScheduler {
 
     /**
      * Reschedules alarms for every open task with a due time. Called from the
-     * boot/timezone/time-changed receivers.
+     * boot/timezone/time-changed receivers and when alarms are re-enabled
+     * (round-3b defect 7).
      *
-     * Past-due open tasks are not silently dropped: for a recurring task the
-     * next occurrence is computed from the unchanged anchor
-     * ([com.charles.pocketassistant.data.recurrence.RecurrenceEngine]) and
-     * scheduled without mutating the task row; for a one-off task nothing is
-     * scheduled (its alarm already passed — the task stays visible in lists).
+     * Every task goes through [nextAlarmTime]: future snooze or future due
+     * arms directly; a past-due recurring task rolls forward from its unchanged
+     * anchor ([com.charles.pocketassistant.data.recurrence.RecurrenceEngine],
+     * row never mutated); a past one-off gets nothing (its alarm already
+     * passed — the task stays visible in lists).
      */
     fun rescheduleAll(context: Context) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -171,18 +238,12 @@ object AlarmScheduler {
             val now = System.currentTimeMillis()
             var scheduled = 0
             for (task in tasks) {
-                val fireAt = effectiveFireTime(task)
-                if (fireAt > now) {
+                val fireAt = nextAlarmTime(task, now)
+                if (fireAt != null) {
                     setAlarm(context, task, fireAt)
                     scheduled++
-                } else {
-                    // Missed occurrence: recurring tasks roll forward from the
-                    // anchor (read-only — the task row is never mutated here).
-                    val next = nextOccurrenceFromAnchor(task, afterMillis = now)
-                    if (next != null) {
-                        setAlarm(context, task.copy(dueAt = next), next)
-                        scheduled++
-                        Log.i(TAG, "Task ${task.id} missed its occurrence; scheduled next at $next")
+                    if (task.dueAt != null && fireAt != task.dueAt) {
+                        Log.i(TAG, "Task ${task.id} rolled forward; scheduled next at $fireAt")
                     }
                 }
             }
