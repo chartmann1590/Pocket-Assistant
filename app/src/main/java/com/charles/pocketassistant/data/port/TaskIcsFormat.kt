@@ -37,7 +37,12 @@ import java.time.format.DateTimeParseException
  *  - foreign VTODOs with floating local due times (no Z, no TZID) - kept
  *    as-is in the device zone,
  *  - foreign VTODOs with TZID - resolved against the JVM zone database;
- *    unknown zones fall back to UTC (never a hard failure).
+ *    unknown zones fall back to UTC (never a hard failure),
+ *  - RRULE - mapped to Pocket recurrence when X-POCKET-RECURRENCE is absent;
+ *    unsupported shapes (INTERVAL>1, COUNT/UNTIL, BY* parts, unknown FREQ)
+ *    are rejected with an honest error,
+ *  - VTODOs with a blank SUMMARY are imported with the placeholder title
+ *    "Imported task" (documented behaviour, not an error).
  * Malformed input throws [ImportFormatException] BEFORE any write.
  *
  * Line folding: RFC 5545 3.1 folds content lines at 75 octets with a leading
@@ -72,7 +77,10 @@ PRODID:-//Pocket Assistant//Tasks//EN
             if (!task.details.isNullOrBlank()) {
                 sb.append(folded("DESCRIPTION:", escape(task.details)))
             }
-            sb.append(folded("DTSTAMP:", utcStamp(LocalDateTime.now())))
+            // Round-2d honesty: DTSTAMP is the instant of export (RFC 5545
+            // requires a UTC timestamp; Z-suffixed, no local-time confusion).
+            sb.append(folded("DTSTAMP:", Instant.now().atZone(ZoneId.of("UTC"))
+                .format(ICS_UTC)))
             sb.append(dueLine(task))
             sb.append("PRIORITY:1\n")
             if (task.isDone) {
@@ -85,12 +93,23 @@ PRODID:-//Pocket Assistant//Tasks//EN
                 sb.append("STATUS:NEEDS-ACTION\n")
             }
             sb.append(folded("X-POCKET-RECURRENCE:", task.recurrence))
+            // Round-2d defect 2: write a REAL RRULE alongside the Pocket
+            // extension so foreign calendar apps see the recurrence, and so
+            // Pocket can import foreign files that carry RRULE but not our
+            // X-POCKET-RECURRENCE. Only shapes Pocket can represent are
+            // exported: INTERVAL=1, and yearly rules anchored on Feb 29 carry
+            // BYMONTH=2;BYMONTHDAY=29 (the Feb-29 anchor survives the export).
+            rruleFor(task)?.let { sb.append(folded("RRULE:", it)) }
             task.recurrenceAnchor?.let {
                 sb.append(folded("X-POCKET-RECURRENCEANCHOR:", it))
             }
             sb.append(folded("X-POCKET-FEB29POLICY:", task.feb29Policy))
-            sb.append(folded("X-POCKET-CREATEDAT:", utcStamp(task.createdAt)))
-            sb.append(folded("X-POCKET-UPDATEDAT:", utcStamp(task.updatedAt)))
+            // Round-2d honesty: Pocket extensions keep MILLIS (these are our
+            // own fields; the 1s RFC format would truncate them and lose
+            // sub-second fidelity on round-trip). The standard COMPLETED
+            // property stays in RFC 5545 second precision.
+            sb.append(folded("X-POCKET-CREATEDAT:", utcStampMillis(task.createdAt)))
+            sb.append(folded("X-POCKET-UPDATEDAT:", utcStampMillis(task.updatedAt)))
             task.completedAt?.let {
                 if (!task.isDone) {
                     // Completed in the past but re-opened: keep the stamp for
@@ -188,6 +207,95 @@ PRODID:-//Pocket Assistant//Tasks//EN
     private fun utcStamp(millis: Long): String =
         LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.of("UTC")).format(ICS_UTC)
 
+    /** Round-2d: millisecond-precision UTC stamp for Pocket extension props. */
+    private fun utcStampMillis(millis: Long): String {
+        val instant = Instant.ofEpochMilli(millis)
+        val ldt = LocalDateTime.ofInstant(instant, ZoneId.of("UTC"))
+        val base = ldt.format(ICS_UTC) // yyyyMMdd'T'HHmmss'Z'
+        return base.dropLast(1) + "%03dZ".format(millis % 1000)
+    }
+
+    /**
+     * Round-2d defect 2: map a standard RRULE to a Pocket Recurrence. Only
+     * FREQ=DAILY/WEEKLY/MONTHLY/YEARLY with INTERVAL=1 (or absent) and no
+     * COUNT/UNTIL rules are representable; anything else throws with an
+     * honest message naming the unsupported part (the import aborts before
+     * anything is written). A YEARLY rule anchored on Feb 29 carries
+     * BYMONTH=2;BYMONTHDAY=29 (what [rruleFor] writes for Pocket's own Feb-29
+     * annuals); those two parts are the ONLY BY* parts accepted, and only in
+     * exactly that pairing with FREQ=YEARLY — any other BY* part is rejected.
+     */
+    private fun recurrenceFromRrule(rrule: String, summary: String): Recurrence {
+        val parts = rrule.split(";").filter { it.isNotBlank() }.associate {
+            val kv = it.split("=", limit = 2)
+            if (kv.size != 2) throw ImportFormatException(
+                "VTODO '$summary' has a malformed RRULE part: '$it'"
+            )
+            kv[0].trim().uppercase() to kv[1].trim()
+        }
+        val freq = parts["FREQ"]
+            ?: throw ImportFormatException("VTODO '$summary' has an RRULE without FREQ")
+        val interval = parts["INTERVAL"]
+        if (interval != null && interval != "1") {
+            throw ImportFormatException(
+                "VTODO '$summary' has RRULE INTERVAL=$interval; Pocket only supports " +
+                    "single-step recurrence (INTERVAL=1)"
+            )
+        }
+        // Round-2d defect 2: BYMONTH/BYMONTHDAY are accepted ONLY as the exact
+        // Feb-29 anchor pairing that [rruleFor] exports; any other BY* part
+        // (BYDAY, BYSETPOS, BYWEEKNO, ...) is rejected honestly.
+        if (freq == "YEARLY" &&
+            parts["BYMONTH"] == "2" && parts["BYMONTHDAY"] == "29" &&
+            parts.keys.all { it in setOf("FREQ", "INTERVAL", "BYMONTH", "BYMONTHDAY") }
+        ) {
+            return Recurrence.ANNUAL
+        }
+        for (key in parts.keys) {
+            if (key !in setOf("FREQ", "INTERVAL")) {
+                throw ImportFormatException(
+                    "VTODO '$summary' has RRULE part $key=...; Pocket only supports " +
+                        "plain FREQ= with INTERVAL=1 (no COUNT/UNTIL/BY* rules)"
+                )
+            }
+        }
+        return when (freq) {
+            "DAILY" -> Recurrence.DAILY
+            "WEEKLY" -> Recurrence.WEEKLY
+            "MONTHLY" -> Recurrence.MONTHLY
+            "YEARLY" -> Recurrence.ANNUAL
+            else -> throw ImportFormatException(
+                "VTODO '$summary' has unsupported RRULE FREQ=$freq; Pocket supports " +
+                    "DAILY, WEEKLY, MONTHLY and YEARLY"
+            )
+        }
+    }
+
+    /**
+     * Round-2d defect 2: build the RRULE value for a task, or null when the
+     * task is not recurring or its shape is not exportable. Exportable shapes:
+     * DAILY/WEEKLY/MONTHLY/YEARLY with implicit INTERVAL=1. A YEARLY rule
+     * anchored on Feb 29 carries BYMONTH=2;BYMONTHDAY=29 so the anchor date
+     * survives in the RRULE itself (foreign apps otherwise see "Feb 28" or
+     * reject the rule).
+     */
+    private fun rruleFor(task: TaskEntity): String? {
+        val freq = when (task.recurrence.uppercase()) {
+            "DAILY" -> "DAILY"
+            "WEEKLY" -> "WEEKLY"
+            "MONTHLY" -> "MONTHLY"
+            "ANNUAL", "YEARLY" -> "YEARLY"
+            else -> return null
+        }
+        val anchor = task.recurrenceAnchor?.let { parseLocalStamp(it) }
+        val due = task.dueAtLocal?.let { parseLocalStamp(it) } ?: anchor
+        return if (freq == "YEARLY" && due != null && due.monthValue == 2 && due.dayOfMonth == 29) {
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"
+        } else {
+            "FREQ=$freq"
+        }
+    }
+
     /**
      * Parse an .ics file into task entities.
      *
@@ -215,7 +323,10 @@ PRODID:-//Pocket Assistant//Tasks//EN
             val props = parseProperties(block)
             val uid = props["UID"]
                 ?: throw ImportFormatException("VTODO #${index + 1} is missing UID")
-            val summary = props["SUMMARY"] ?: ""
+            // Round-2d defect 4: RFC 5545 3.3.11 TEXT unescape. The exporter
+            // escapes commas/semicolons/newlines; import must reverse it or
+            // round-tripping a title loses its punctuation.
+            val summary = props["SUMMARY"]?.let(::unescape) ?: ""
             val description = props["DESCRIPTION"]?.let(::unescape)
 
             // Due time: TZID when present, Z when UTC, else floating.
@@ -240,7 +351,18 @@ PRODID:-//Pocket Assistant//Tasks//EN
             val completed = props["COMPLETED"]?.let { parseUtcStampMillis(it) }
             val isDone = props["STATUS"]?.uppercase() == "COMPLETED" || completed != null
 
-            val recurrence = Recurrence.fromName(props["X-POCKET-RECURRENCE"])
+            // Round-2d defect 2: prefer our own X-POCKET-RECURRENCE; when it
+            // is absent, fall back to a standard RRULE so foreign files
+            // import with their recurrence intact. Only FREQ=DAILY/WEEKLY/
+            // MONTHLY/YEARLY with INTERVAL=1 are representable in Pocket;
+            // anything else (INTERVAL>1, COUNT/UNTIL, BY* parts) is rejected
+            // with an honest error rather than silently downgraded.
+            val recurrence = when {
+                props["X-POCKET-RECURRENCE"] != null ->
+                    Recurrence.fromName(props["X-POCKET-RECURRENCE"])
+                props["RRULE"] != null -> recurrenceFromRrule(props["RRULE"]!!, summary)
+                else -> Recurrence.NONE
+            }
             val feb29Policy = Feb29Policy.fromName(props["X-POCKET-FEB29POLICY"])
             val anchor = props["X-POCKET-RECURRENCEANCHOR"]?.takeIf { it.isNotBlank() }
                 ?.let { anchorStr ->
@@ -261,7 +383,14 @@ PRODID:-//Pocket Assistant//Tasks//EN
             // (empty string PK would collide on repeated imports).
             val itemId = uid
 
-            val dueAt = dueLocal?.atZone(deviceZone)?.toInstant()?.toEpochMilli()
+            // Round-2d defect 3: the wall time belongs to the TASK's zone
+            // (DUE_TZID, else X-POCKET-TIME-ZONE, else the device zone for
+            // floating times), not the device's. Computing dueAt in deviceZone
+            // shifts every imported task by the zone offset. The resolved zone
+            // comes from the same TZID string that is stored on the task, so
+            // dueAt and dueAtLocal can never disagree.
+            val taskZone = resolveZone(props["DUE_TZID"] ?: deviceZone.id)
+            val dueAt = dueLocal?.atZone(taskZone)?.toInstant()?.toEpochMilli()
 
             out.add(
                 TaskEntity(
@@ -273,7 +402,7 @@ PRODID:-//Pocket Assistant//Tasks//EN
                     isDone = isDone,
                     createdAt = createdAt,
                     recurrence = recurrence.name,
-                    timeZone = props["DUE_TZID"] ?: deviceZone.id,
+                    timeZone = taskZone.id,
                     dueAtLocal = dueLocal?.format(
                         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
                     ),
@@ -340,7 +469,25 @@ PRODID:-//Pocket Assistant//Tasks//EN
         parseIcsUtc(value) ?: parseIcsLocal(value)
 
     private fun parseUtcStampMillis(value: String): Long? =
-        parseUtcStamp(value)?.atZone(ZoneId.of("UTC"))?.toInstant()?.toEpochMilli()
+        parseIcsUtcMillis(value) ?: parseIcsLocal(value)
+            ?.atZone(ZoneId.of("UTC"))?.toInstant()?.toEpochMilli()
+
+    /** Round-2d: parse a UTC stamp with optional millisecond suffix ("...SSS"). */
+    private fun parseIcsUtcMillis(value: String): Long? {
+        // Strip trailing Z, then check for millis suffix.
+        val stripped = value.removeSuffix("Z")
+        // yyyyMMdd'T'HHmmssSSS
+        val ldt = try {
+            LocalDateTime.parse(stripped, DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS"))
+        } catch (_: DateTimeParseException) {
+            try {
+                LocalDateTime.parse(stripped, ICS_UTC)
+            } catch (_: DateTimeParseException) {
+                return null
+            }
+        }
+        return ldt.atZone(ZoneId.of("UTC")).toInstant().toEpochMilli()
+    }
 
     private fun parseLocalStamp(value: String): LocalDateTime? = try {
         // Accept both "2027-03-15T09:00:00" and "2027-03-15T09:00".
