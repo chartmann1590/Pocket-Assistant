@@ -54,7 +54,8 @@
 **Status:** IN PROGRESS  
 **Commits:**
 - _progress/round-3c.md created (initial defect list)
-- (next: investigate SettingsStore, AlarmRingService, AlarmScheduler)
+- **9f093b8** defect A complete (removed dead full-screen preference)
+- (next: defect B - dual scheduling owner)
 
 ---
 

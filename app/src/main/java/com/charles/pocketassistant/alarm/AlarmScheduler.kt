@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.charles.pocketassistant.util.ReminderScheduler
 
 /**
  * Round 3: schedules and cancels the exact alarms that fire
@@ -232,6 +233,18 @@ object AlarmScheduler {
             val s = SettingsStore(context)
             if (!s.alarmsEnabled()) {
                 Log.i(TAG, "Alarms disabled; rescheduleAll is a no-op")
+                // Round-3c defect B: cancel legacy ReminderReceiver alarms too,
+                // so existing installs get cleaned up when alarms are turned off.
+                val db = AppModule.instance(context)
+                val tasks = db.taskDao().getAllOpenWithDue()
+                val reminderScheduler = ReminderScheduler(context)
+                for (task in tasks) {
+                    // Round-3c defect B: importedReminderId is in ViewModels.kt; inline the same logic here.
+                    val reminderId = java.util.UUID.nameUUIDFromBytes(
+                        ("import:${task.id}:default").toByteArray()
+                    ).toString()
+                    reminderScheduler.cancel(reminderId)
+                }
                 return@launch
             }
             val db = AppModule.instance(context)

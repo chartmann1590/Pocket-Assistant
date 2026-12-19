@@ -1999,12 +1999,22 @@ class SettingsViewModel @Inject constructor(
         settingsStore.setAlarmsEnabled(enabled)
         // Round-3b defect 7: keep AlarmManager in sync with the setting.
         // Off -> cancel every open task's alarm. On -> reschedule all.
+        // Round-3c defect B: also cancel legacy ReminderReceiver alarms.
+        val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+        val tasks = db.taskDao().getAllOpenWithDue()
         if (!enabled) {
-            val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
-            for (task in db.taskDao().getAllOpenWithDue()) {
+            for (task in tasks) {
                 com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
             }
-            android.util.Log.i("SettingsViewModel", "Alarms disabled; cancelled all open task alarms")
+            // Round-3c defect B: cancel legacy ReminderReceiver alarms too.
+            val reminderScheduler = com.charles.pocketassistant.util.ReminderScheduler(appContext)
+            for (task in tasks) {
+                val reminderId = java.util.UUID.nameUUIDFromBytes(
+                    ("import:${task.id}:default").toByteArray()
+                ).toString()
+                reminderScheduler.cancel(reminderId)
+            }
+            android.util.Log.i("SettingsViewModel", "Alarms disabled; cancelled all open task alarms (both receivers)")
         } else {
             com.charles.pocketassistant.alarm.AlarmScheduler.rescheduleAll(appContext)
         }
