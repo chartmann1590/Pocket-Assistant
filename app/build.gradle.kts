@@ -171,6 +171,10 @@ dependencies {
     testImplementation(libs.junit)
     // Plain-SQLite harness for the real Room migration test (non-Android JVM).
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
+    // Round-2e: Robolectric for real Room database integration tests on JVM.
+    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation("androidx.test:core:1.5.0")
+    testImplementation("androidx.arch.core:core-testing:2.2.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.hilt.android.testing)
