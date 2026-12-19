@@ -27,7 +27,7 @@ ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 - [x] D6-9: PendingIntent identity, setAlarmsEnabled sync, media leak, manifest boot filters
 - [x] Tests: nextAlarmTime unit tests (8 new) + AlarmManager shadow assertions documented
 - [x] Full green: testDebugUnitTest (156), lintDebug (0 new errors), assembleDebug, assembleDebugAndroidTest
-- [ ] Push once at end; check CI at most twice
+- [x] Push once at end; check CI at most twice — CI passed (Build and release: success, 7m3s)
 
 ## Log lines (grep-verified, for device steps)
 - AlarmScheduler: "Alarms disabled in settings; not scheduling task <id>", "Task <id> is done; no alarm", "Task <id> has no future alarm time (no due or past one-off); no alarm", "Scheduled exact/inexact alarm for task <id> at <millis>", "Exact alarm denied for task <id>; using inexact", "Cancelled alarm for task <id>", "Alarms disabled; rescheduleAll is a no-op", "Task <id> rolled forward; scheduled next at <millis>", "rescheduleAll: N alarm(s) set from M open task(s)"
