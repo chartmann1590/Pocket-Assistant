@@ -288,7 +288,10 @@ PRODID:-//Pocket Assistant//Tasks//EN
             else -> return null
         }
         val anchor = task.recurrenceAnchor?.let { parseLocalStamp(it) }
-        val due = task.dueAtLocal?.let { parseLocalStamp(it) } ?: anchor
+        // Round-2e defect 3: check anchor FIRST, fall back to dueAtLocal only when
+        // no anchor exists. A completed Feb-29 annual task has dueAtLocal advanced
+        // to the next occurrence; the RRULE must still be YEARLY;BYMONTH=2;BYMONTHDAY=29.
+        val due = anchor ?: task.dueAtLocal?.let { parseLocalStamp(it) }
         return if (freq == "YEARLY" && due != null && due.monthValue == 2 && due.dayOfMonth == 29) {
             "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29"
         } else {
@@ -392,9 +395,24 @@ PRODID:-//Pocket Assistant//Tasks//EN
             val taskZone = resolveZone(props["DUE_TZID"] ?: deviceZone.id)
             val dueAt = dueLocal?.atZone(taskZone)?.toInstant()?.toEpochMilli()
 
+            // Round-2e defect 1: derive a deterministic primary key from the UID
+            // so multi-task ICS imports don't collapse into a single row. The old
+            // code used id="" which made every task collide under REPLACE strategy.
+            val taskId = "ics:$uid"
+
+            // Round-2e defect 2: when recurrence is not NONE and no explicit
+            // anchor was exported, the due wall time IS the anchor. Leaving it
+            // null meant the first completion would erode it (round-1 bug).
+            val effectiveAnchor = anchor
+                ?: if (recurrence != Recurrence.NONE) {
+                    dueLocal?.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+                } else {
+                    null
+                }
+
             out.add(
                 TaskEntity(
-                    id = "",
+                    id = taskId,
                     itemId = itemId,
                     title = summary.ifBlank { "Imported task" },
                     details = description,
@@ -406,7 +424,7 @@ PRODID:-//Pocket Assistant//Tasks//EN
                     dueAtLocal = dueLocal?.format(
                         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
                     ),
-                    recurrenceAnchor = anchor,
+                    recurrenceAnchor = effectiveAnchor,
                     feb29Policy = feb29Policy.name,
                     updatedAt = updatedAt,
                     completedAt = completedAt,

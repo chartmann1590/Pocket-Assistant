@@ -90,6 +90,10 @@ interface TaskDao {
     @Query("UPDATE tasks SET recurrence = :recurrence, timeZone = :timeZone, dueAt = :dueAt, dueAtLocal = :dueAtLocal, feb29Policy = :feb29Policy, updatedAt = :updatedAt WHERE id = :taskId")
     suspend fun updateRecurrence(taskId: String, recurrence: String, timeZone: String?, dueAt: Long?, dueAtLocal: String?, feb29Policy: String, updatedAt: Long)
 
+    /** Round-2e defect 2: persist the anchor when it was null so older rows heal. */
+    @Query("UPDATE tasks SET recurrenceAnchor = :anchor, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateRecurrenceAnchor(taskId: String, anchor: String, updatedAt: Long)
+
     @Query("SELECT * FROM tasks WHERE id = :taskId LIMIT 1")
     suspend fun getById(taskId: String): TaskEntity?
 

@@ -62,6 +62,14 @@ object TaskImportCommit {
         repo: com.charles.pocketassistant.data.repository.TaskRepository,
         tasks: List<TaskEntity>
     ): CommitOutcome {
+        // Round-2e defect 1: reject blank ids before they reach the DAO. An
+        // empty-string primary key would collapse multiple tasks into one row
+        // under REPLACE strategy. This is a safety net; the ICS parser now
+        // derives deterministic ids from UIDs.
+        require(tasks.none { it.id.isBlank() }) {
+            "Import rejected: task with blank id. Each task must have a non-empty primary key."
+        }
+
         // Round-2c defect 5: the whole list goes in through ONE Room
         // transaction (TaskDao.insertAll is @Transaction), so a failure partway
         // through cannot leave a half-written import behind.

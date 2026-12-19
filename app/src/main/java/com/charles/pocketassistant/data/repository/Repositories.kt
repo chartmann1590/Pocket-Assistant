@@ -89,6 +89,11 @@ class TaskRepository @Inject constructor(
         if (isDone && recurrence != com.charles.pocketassistant.data.recurrence.Recurrence.NONE) {
             // Recurring: stay open, record last completion, advance to next occurrence.
             val anchor = task.recurrenceAnchor ?: task.dueAtLocal
+            // Round-2e defect 2: persist the anchor when the column was null so
+            // older rows heal and future completions don't erode the anchor.
+            if (task.recurrenceAnchor == null && anchor != null) {
+                taskDao.updateRecurrenceAnchor(taskId, anchor, now)
+            }
             val next = com.charles.pocketassistant.data.recurrence.RecurrenceEngine.advanceAfterCompletion(
                 recurrence = recurrence,
                 dueAtLocal = anchor,
