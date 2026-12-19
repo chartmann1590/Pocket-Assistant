@@ -326,6 +326,14 @@ PRODID:-//Pocket Assistant//Tasks//EN
             val props = parseProperties(block)
             val uid = props["UID"]
                 ?: throw ImportFormatException("VTODO #${index + 1} is missing UID")
+            // Round-3 (2e skipped test): a blank UID is just as invalid as a
+            // missing one. Without this, the derived primary key becomes
+            // "ics:" (blank), which TaskImportCommit rejects with a raw
+            // IllegalArgumentException instead of a clean ImportFormatException,
+            // and which would collide with every other blank-UID task.
+            if (uid.isBlank()) {
+                throw ImportFormatException("VTODO #${index + 1} has a blank UID")
+            }
             // Round-2d defect 4: RFC 5545 3.3.11 TEXT unescape. The exporter
             // escapes commas/semicolons/newlines; import must reverse it or
             // round-tripping a title loses its punctuation.
