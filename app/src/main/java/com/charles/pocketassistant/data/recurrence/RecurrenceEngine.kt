@@ -197,43 +197,47 @@ object RecurrenceEngine {
 
     /** First daily occurrence strictly after [after] (wall time). */
     private fun dailyNext(base: LocalDateTime, zone: ZoneId, after: LocalDateTime): ZonedDateTime? {
-        var day = base.toLocalDate()
-        repeat(400) {
-            day = day.plusDays(1)
-            val zdt = resolveWallTime(day.atTime(base.toLocalTime()), zone)
-            if (zdt.toLocalDateTime().isAfter(after)) return zdt
+        // Round-3c defect D: use arithmetic instead of repeat(400) so daily tasks
+        // anchored more than 400 days ago still work.
+        val daysBetween = java.time.temporal.ChronoUnit.DAYS.between(after.toLocalDate(), base.toLocalDate())
+        if (daysBetween < 0) {
+            // Base is before after; this shouldn't happen in normal use, but guard against it.
+            return null
         }
-        return null
+        val targetDay = base.toLocalDate().plusDays(daysBetween + 1)
+        val zdt = resolveWallTime(targetDay.atTime(base.toLocalTime()), zone)
+        return if (zdt.toLocalDateTime().isAfter(after)) zdt else null
     }
 
     private fun weeklyNext(base: LocalDateTime, zone: ZoneId, after: LocalDateTime): Long? {
-        // Same weekday-of-week and time as the anchor; first occurrence after `after`.
-        var weeks = 0
-        while (weeks < 5200) { // ~100 years of safety
-            val day = base.toLocalDate().plusWeeks(weeks.toLong())
-            val zdt = resolveWallTime(day.atTime(base.toLocalTime()), zone)
-            if (zdt.toLocalDateTime().isAfter(after)) {
-                return zdt.toInstant().toEpochMilli()
-            }
-            weeks++
+        // Round-3c defect D: use arithmetic instead of repeat(5200) so weekly tasks
+        // anchored many years ago still work.
+        val daysBetween = java.time.temporal.ChronoUnit.DAYS.between(after.toLocalDate(), base.toLocalDate())
+        if (daysBetween < 0) {
+            return null
         }
-        return null
+        val weeksBetween = daysBetween / 7
+        val targetDay = base.toLocalDate().plusWeeks(weeksBetween + 1)
+        val zdt = resolveWallTime(targetDay.atTime(base.toLocalTime()), zone)
+        return if (zdt.toLocalDateTime().isAfter(after)) zdt.toInstant().toEpochMilli() else null
     }
 
     private fun monthlyNext(base: LocalDateTime, zone: ZoneId, after: LocalDateTime): Long? {
-        val anchorDay = base.dayOfMonth
-        var months = 1
-        while (months < 1200) { // 100 years
-            val target = base.toLocalDate().plusMonths(months.toLong())
-            // Clamp anchor day to the last day of the target month.
-            val day = minOf(anchorDay, target.lengthOfMonth())
-            val zdt = resolveWallTime(target.withDayOfMonth(day).atTime(base.toLocalTime()), zone)
-            if (zdt.toLocalDateTime().isAfter(after)) {
-                return zdt.toInstant().toEpochMilli()
-            }
-            months++
+        // Round-3c defect D: use arithmetic instead of repeat(1200) so monthly tasks
+        // anchored many years ago still work.
+        val monthsBetween = java.time.temporal.ChronoUnit.MONTHS.between(
+            java.time.YearMonth.from(after),
+            java.time.YearMonth.from(base.toLocalDate())
+        )
+        if (monthsBetween < 0) {
+            return null
         }
-        return null
+        val anchorDay = base.dayOfMonth
+        val targetYearMonth = java.time.YearMonth.from(base.toLocalDate()).plusMonths(monthsBetween + 1)
+        val day = minOf(anchorDay, targetYearMonth.lengthOfMonth())
+        val target = targetYearMonth.atDay(day)
+        val zdt = resolveWallTime(target.atTime(base.toLocalTime()), zone)
+        return if (zdt.toLocalDateTime().isAfter(after)) zdt.toInstant().toEpochMilli() else null
     }
 
     private fun annualNext(
@@ -242,10 +246,15 @@ object RecurrenceEngine {
         after: LocalDateTime,
         policy: Feb29Policy
     ): Long? {
-        var years = 0
+        // Round-3c defect D: use arithmetic instead of repeat(200) so annual tasks
+        // anchored many years ago still work.
+        val yearsBetween = after.year - base.year
+        if (yearsBetween < 0) {
+            return null
+        }
+        var years = yearsBetween
         while (years < 200) {
             val targetYear = base.year + years
-            // For Feb-29 anchors, resolve via policy (withYear throws on non-leap years).
             val candidate = resolveFeb29Fallback(base, targetYear, policy)
             if (candidate == null) {
                 // SKIP policy in a non-leap year: move to the next year.

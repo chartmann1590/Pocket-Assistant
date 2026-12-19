@@ -55,7 +55,8 @@
 **Commits:**
 - _progress/round-3c.md created (initial defect list)
 - **9f093b8** defect A complete (removed dead full-screen preference)
-- (next: defect B - dual scheduling owner)
+- **8f2f347** defect B complete (single scheduling owner, cancel legacy on alarms-off)
+- (next: defect C - early completion doesn't advance)
 
 ---
 

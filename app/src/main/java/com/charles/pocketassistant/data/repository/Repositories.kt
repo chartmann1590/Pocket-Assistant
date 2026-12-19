@@ -94,11 +94,15 @@ class TaskRepository @Inject constructor(
             if (task.recurrenceAnchor == null && anchor != null) {
                 taskDao.updateRecurrenceAnchor(taskId, anchor, now)
             }
+            // Round-3c defect C: advance to next occurrence strictly after max(now, current due).
+            // Completing a 2028-02-29 annual in 2026 should advance to 2029-02-28, not stay at 2028-02-29.
+            val currentDue = task.dueAt ?: 0L
+            val advanceFrom = maxOf(now, currentDue)
             val next = com.charles.pocketassistant.data.recurrence.RecurrenceEngine.advanceAfterCompletion(
                 recurrence = recurrence,
                 dueAtLocal = anchor,
                 timeZone = task.timeZone,
-                completedAtMillis = now,
+                completedAtMillis = advanceFrom,
                 feb29Policy = com.charles.pocketassistant.data.recurrence.Feb29Policy.fromName(task.feb29Policy)
             )
             val nextLocal = if (next != null) {
@@ -107,6 +111,8 @@ class TaskRepository @Inject constructor(
                 task.dueAtLocal // no further occurrence: keep current date, task stays done
             }
             taskDao.setDone(taskId, next == null, now, now)
+            // Round-3c defect C: clear any snooze marker on completion.
+            taskDao.setSnoozedUntil(taskId, null)
             if (next != null) {
                 taskDao.updateRecurringDueAt(taskId, next, nextLocal, now)
             }
@@ -114,6 +120,8 @@ class TaskRepository @Inject constructor(
             // Non-recurring (or un-completing): flip isDone, keep due date as-is.
             val completedAt = if (isDone) now else null
             taskDao.setDone(taskId, isDone, now, completedAt)
+            // Round-3c defect C: clear any snooze marker on completion.
+            taskDao.setSnoozedUntil(taskId, null)
         }
     }
 
