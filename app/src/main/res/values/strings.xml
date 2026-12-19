@@ -8,4 +8,6 @@
     <string name="alarm_notification_body">Tap to open the task. Snooze delays the alarm; dismiss silences it without completing the task.</string>
     <string name="alarm_action_snooze">Snooze</string>
     <string name="alarm_action_dismiss">Dismiss</string>
+    <string name="alarm_due_prefix">Due %1$s</string>
+    <string name="alarm_screen_hint">Snooze delays the alarm; dismiss silences it without completing the task.</string>
 </resources>

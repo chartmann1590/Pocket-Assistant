@@ -67,7 +67,9 @@ class AlarmRingService : android.app.Service() {
                 // background-restriction cases. Do NOT just log — post the
                 // fallback heads-up notification WITH Dismiss/Snooze actions
                 // so the user can still act, and launch the lock-screen
-                // activity (which plays its own sound) as a best effort.
+                // activity as a best effort. Round-3c defect E: the activity
+                // no longer plays its own sound, so this fallback shows the
+                // prompt + actionable notification only (no sound path).
                 Log.e(TAG, "Failed to start alarm service; posting fallback notification", e)
                 postFallbackNotification(context, taskId, title)
                 try {

@@ -3,14 +3,8 @@ package com.charles.pocketassistant.alarm
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -24,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material3.Button
@@ -39,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,9 +59,15 @@ import kotlinx.coroutines.withContext
  * - **Snooze** stops ringing, writes `snoozedUntilMillis`, and re-arms the
  *   single alarm slot for the snooze time.
  *
- * The activity also plays sound/vibration itself, so it remains audible even
- * when the ring service failed to start (round-3b defect 8 fallback). It
- * finishes as soon as the user acts.
+ * Round-3c defect E: this activity no longer plays sound or vibration
+ * itself. [AlarmRingService] is the single owner of the ring (sound,
+ * vibration, auto-stop) and starts before this activity is launched, so the
+ * old activity-local player only ever double-rang. The activity draws the
+ * prompt and handles the buttons; it finishes as soon as the user acts.
+ *
+ * A second alarm firing while this screen is showing arrives via
+ * [onNewIntent] (launchMode singleInstance + FLAG_ACTIVITY_NEW_TASK) and
+ * replaces the displayed task instead of being dropped.
  *
  * Shows over the lock screen: on API 27+ via
  * [ComponentActivity.setShowWhenLocked] / [ComponentActivity.setTurnScreenOn];
@@ -75,8 +75,6 @@ import kotlinx.coroutines.withContext
  * FLAG_KEEP_SCREEN_ON window flags (minSdk 26).
  */
 class AlarmActivity : ComponentActivity() {
-
-    @OptIn(DelicateCoroutinesApi::class)
 
     companion object {
         const val TAG = "AlarmActivity"
@@ -102,12 +100,11 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
-    private var player: MediaPlayer? = null
-    private var vibrator: Vibrator? = null
     private var taskId: String = ""
     private var title: String = ""
     private val dueTextState = mutableStateOf("")
 
+    @OptIn(DelicateCoroutinesApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Round-3b defect 4: show over the lock screen. API 27+ has the
@@ -124,8 +121,7 @@ class AlarmActivity : ComponentActivity() {
             )
         }
 
-        taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: ""
-        title = intent.getStringExtra(EXTRA_TITLE) ?: getString(com.charles.pocketassistant.R.string.app_name)
+        readIntent()
 
         if (taskId.isBlank()) {
             Log.w(TAG, "AlarmActivity launched without task id; finishing")
@@ -133,7 +129,7 @@ class AlarmActivity : ComponentActivity() {
             return
         }
 
-        startSoundAndVibration()
+        loadDueText()
 
         setContent {
             PocketAssistantTheme {
@@ -145,12 +141,44 @@ class AlarmActivity : ComponentActivity() {
                 )
             }
         }
+    }
 
-        // Resolve the due text off the main thread once the row is loaded.
+    /**
+     * Round-3c defect E: a second alarm firing while this screen is already
+     * up. The activity is singleInstance, so the system delivers the new
+     * intent here instead of starting a second copy. Swap the displayed task
+     * and reload its due text; the ring service has already stopped the old
+     * sound and started the new ring by the time this runs.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newTaskId = intent.getStringExtra(EXTRA_TASK_ID) ?: ""
+        if (newTaskId.isBlank()) {
+            Log.w(TAG, "AlarmActivity onNewIntent without task id; ignoring")
+            return
+        }
+        Log.i(TAG, "Alarm screen replacing task $taskId with $newTaskId")
+        taskId = newTaskId
+        title = intent.getStringExtra(EXTRA_TITLE) ?: getString(com.charles.pocketassistant.R.string.app_name)
+        loadDueText()
+    }
+
+    private fun readIntent() {
+        taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: ""
+        title = intent.getStringExtra(EXTRA_TITLE) ?: getString(com.charles.pocketassistant.R.string.app_name)
+    }
+
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun loadDueText() {
+        dueTextState.value = ""
+        val currentTaskId = taskId
         GlobalScope.launch(Dispatchers.Main) {
-            val dueText = withContext(Dispatchers.IO) { dueTextFor(taskId) }
-            // Recompose with the resolved text via a simple state holder.
-            dueTextState.value = dueText
+            val dueText = withContext(Dispatchers.IO) { dueTextFor(currentTaskId) }
+            // Only apply if the user hasn't already replaced the task again.
+            if (currentTaskId == taskId) {
+                dueTextState.value = dueText
+            }
         }
     }
 
@@ -160,112 +188,16 @@ class AlarmActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
-    override fun onPause() {
-        super.onPause()
-        // User left the screen (e.g. went home): stop ringing so the alarm
-        // does not keep sounding in the background from the activity. The
-        // ring service keeps its own sound path; this only stops the
-        // activity-local player.
-        stopLocalSound()
-    }
-
     private fun act(snooze: Boolean) {
         Log.i(TAG, "Alarm screen action: ${if (snooze) "Snooze" else "Dismiss"} for task $taskId")
-        stopLocalSound()
-        // Route through the same receiver logic as the notification actions.
+        // Route through the same receiver logic as the notification actions;
+        // the ring service owns stopping the sound, so nothing to stop here.
         val action = Intent(this, AlarmActionReceiver::class.java).apply {
             putExtra(AlarmActionReceiver.EXTRA_TASK_ID, taskId)
             putExtra(AlarmActionReceiver.EXTRA_SNOOZE, snooze)
         }
         sendBroadcast(action)
         finish()
-    }
-
-    @OptIn(DelicateCoroutinesApi::class)
-    private fun startSoundAndVibration() {
-        GlobalScope.launch(Dispatchers.IO) {
-            try {
-                val settings = com.charles.pocketassistant.data.datastore.SettingsStore(
-                    applicationContext
-                )
-                val soundOn = settings.alarmSoundEnabled()
-                val vibrateOn = settings.alarmVibrateEnabled()
-                withContext(Dispatchers.Main) {
-                    if (soundOn) startAlarmTone()
-                    if (vibrateOn) startVibration()
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Sound/vibration setup failed", e)
-            }
-        }
-    }
-
-    private fun startAlarmTone() {
-        try {
-            val alarmUri = RingtoneManager.getActualDefaultRingtoneUri(
-                this, RingtoneManager.TYPE_ALARM
-            ) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            val mp = MediaPlayer()
-            mp.setDataSource(this, alarmUri)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            mp.setAudioAttributes(attrs)
-            mp.isLooping = true
-            mp.prepare()
-            mp.start()
-            player = mp
-            Log.i(TAG, "AlarmActivity tone started")
-        } catch (e: Exception) {
-            Log.w(TAG, "AlarmActivity tone failed to start", e)
-        }
-    }
-
-    private fun startVibration() {
-        try {
-            vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (getSystemService(VibratorManager::class.java))?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Vibrator::class.java)
-            }
-            val pattern = longArrayOf(0, 500, 500)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0), attrs)
-            } else {
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(pattern, 0)
-            }
-            Log.i(TAG, "AlarmActivity vibration started")
-        } catch (e: Exception) {
-            Log.w(TAG, "AlarmActivity vibration failed to start", e)
-        }
-    }
-
-    private fun stopLocalSound() {
-        try {
-            player?.stop()
-            player?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "MediaPlayer stop error", e)
-        }
-        player = null
-        try {
-            vibrator?.cancel()
-        } catch (e: Exception) {
-            Log.w(TAG, "Vibrator cancel error", e)
-        }
-        vibrator = null
-    }
-
-    override fun onDestroy() {
-        stopLocalSound()
-        super.onDestroy()
     }
 
     private suspend fun dueTextFor(taskId: String): String {
@@ -275,6 +207,8 @@ class AlarmActivity : ComponentActivity() {
             task?.let {
                 val due = it.dueAt
                 if (due != null && due > 0) {
+                    // Format in the task's own time zone (the zone the user
+                    // picked in the task editor), not the device's current one.
                     com.charles.pocketassistant.data.recurrence.RecurrenceEngine
                         .millisToLocalString(due, it.timeZone)
                 } else ""
@@ -316,7 +250,7 @@ private fun AlarmScreen(
         if (dueText.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Due $dueText",
+                text = stringResource(com.charles.pocketassistant.R.string.alarm_due_prefix, dueText),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -334,7 +268,7 @@ private fun AlarmScreen(
                     .height(64.dp)
             ) {
                 Text(
-                    text = "Snooze",
+                    text = stringResource(com.charles.pocketassistant.R.string.alarm_action_snooze),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -349,7 +283,7 @@ private fun AlarmScreen(
                 )
             ) {
                 Text(
-                    text = "Dismiss",
+                    text = stringResource(com.charles.pocketassistant.R.string.alarm_action_dismiss),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -357,7 +291,7 @@ private fun AlarmScreen(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "Snooze delays the alarm; dismiss silences it without completing the task.",
+            text = stringResource(com.charles.pocketassistant.R.string.alarm_screen_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
