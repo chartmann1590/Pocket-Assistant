@@ -43,3 +43,7 @@ ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 - ViewModels.kt: fixed two sync() call sites (toggle + import) to pass Context (appContext), not the DB instance. compileDebugKotlin green.
 - Manifest: removed USE_EXACT_ALARM (defect 5), removed LOCKED_BOOT_COMPLETED (defect 9), registered .alarm.AlarmActivity (exported=false, singleInstance, showWhenLocked/turnScreenOn). processDebugMainManifest passes.
 - AlarmBootReceiver KDoc updated for removed LOCKED_BOOT_COMPLETED.
+
+- Defects 4/6/8 (ring service): AlarmRingService onStartCommand replaces an active ring for a different task (stops old sound/vibration first, logs "Replacing active ring..."); start() fallback posts heads-up notification WITH actions + tries AlarmActivity when startForegroundService throws; actionIntent uses unique data URIs pocketassistant://alarm/{dismiss|snooze}/<id> + full hash xor codes; startForeground + contentIntent use full 32-bit hashes; buildRingNotification sets full-screen intent ONLY when AlarmActivity.canShowFullScreen() AND SettingsStore.alarmFullScreenIntent() pref (added suspend getter; pref previously dead code, now wired honestly), else heads-up with actions.
+- Defect 7: SettingsViewModel.setAlarmsEnabled cancels all open task alarms when off, rescheduleAll when on (logs "Alarms disabled; cancelled all open task alarms").
+- compileDebugKotlin green.

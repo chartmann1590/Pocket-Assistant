@@ -1972,6 +1972,17 @@ class SettingsViewModel @Inject constructor(
 
     fun setAlarmsEnabled(enabled: Boolean) = viewModelScope.launch {
         settingsStore.setAlarmsEnabled(enabled)
+        // Round-3b defect 7: keep AlarmManager in sync with the setting.
+        // Off -> cancel every open task's alarm. On -> reschedule all.
+        if (!enabled) {
+            val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+            for (task in db.taskDao().getAllOpenWithDue()) {
+                com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
+            }
+            android.util.Log.i("SettingsViewModel", "Alarms disabled; cancelled all open task alarms")
+        } else {
+            com.charles.pocketassistant.alarm.AlarmScheduler.rescheduleAll(appContext)
+        }
     }
 
     fun setAlarmSoundEnabled(enabled: Boolean) = viewModelScope.launch {

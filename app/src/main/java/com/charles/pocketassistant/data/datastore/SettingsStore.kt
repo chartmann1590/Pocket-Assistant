@@ -193,6 +193,9 @@ class SettingsStore(private val context: Context) {
 
     suspend fun alarmSnoozeMinutes(): Int = settings.first().alarmSnoozeMinutes
 
+    /** Round-3b defect 4: user preference for full-screen alarm UI. */
+    suspend fun alarmFullScreenIntent(): Boolean = settings.first().alarmFullScreenIntent
+
     suspend fun setAlarmsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.alarmsEnabled] = enabled }
     }

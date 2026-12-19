@@ -63,22 +63,70 @@ class AlarmRingService : android.app.Service() {
             try {
                 context.startForegroundService(intent)
             } catch (e: Exception) {
-                // FGS start can fail in rare background-restriction cases;
-                // log and let the heads-up notification path cover the user.
-                Log.e(TAG, "Failed to start alarm service", e)
+                // Round-3b defect 8: FGS start can fail in rare
+                // background-restriction cases. Do NOT just log — post the
+                // fallback heads-up notification WITH Dismiss/Snooze actions
+                // so the user can still act, and launch the lock-screen
+                // activity (which plays its own sound) as a best effort.
+                Log.e(TAG, "Failed to start alarm service; posting fallback notification", e)
+                postFallbackNotification(context, taskId, title)
+                try {
+                    val fsIntent = Intent(context, AlarmActivity::class.java).apply {
+                        putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                        putExtra(AlarmReceiver.EXTRA_TITLE, title)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fsIntent)
+                } catch (e2: Exception) {
+                    Log.w(TAG, "Could not start alarm activity as fallback", e2)
+                }
+            }
+        }
+
+        /**
+         * Round-3b defect 8: fallback notification with the same actions when
+         * the foreground service could not start. Not ongoing, so the user
+         * can dismiss it; actions still route through [AlarmActionReceiver].
+         */
+        private fun postFallbackNotification(context: Context, taskId: String, title: String) {
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.alarm_channel_name),
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply { description = context.getString(R.string.alarm_channel_description) }
+                    manager.createNotificationChannel(channel)
+                }
+                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                    .setContentTitle(context.getString(R.string.alarm_notification_title, title))
+                    .setContentText(context.getString(R.string.alarm_notification_body))
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .addAction(0, context.getString(R.string.alarm_action_snooze), actionIntent(context, taskId, snooze = true))
+                    .addAction(0, context.getString(R.string.alarm_action_dismiss), actionIntent(context, taskId, snooze = false))
+                    .build()
+                manager.notify(NOTIFICATION_ID_BASE + taskId.hashCode(), notification)
+            } catch (e: Exception) {
+                Log.e(TAG, "Fallback notification failed", e)
             }
         }
 
         /** PendingIntent used by the Dismiss and Snooze notification actions. */
         fun actionIntent(context: Context, taskId: String, snooze: Boolean): PendingIntent {
+            // Round-3b defect 6: unique data URI per task+action so two tasks
+            // can never share an action PendingIntent (extras are not part of
+            // identity); full 32-bit hash as request code.
+            val action = if (snooze) "snooze" else "dismiss"
             val intent = Intent(context, AlarmActionReceiver::class.java).apply {
+                data = android.net.Uri.parse("pocketassistant://alarm/$action/${android.net.Uri.encode(taskId)}")
                 putExtra(AlarmActionReceiver.EXTRA_TASK_ID, taskId)
                 putExtra(AlarmActionReceiver.EXTRA_SNOOZE, snooze)
             }
-            // Deterministic identity: distinct request codes for dismiss vs snooze,
-            // derived from the task id so repeated alarms replace old actions.
-            val requestCode = (if (snooze) 1 else 0) * 100000 +
-                (taskId.hashCode() and 0xFFFF)
+            val requestCode = taskId.hashCode() xor (if (snooze) 0x515A0000.toInt() else 0x333C0000.toInt())
             return PendingIntent.getBroadcast(
                 context,
                 requestCode,
@@ -103,11 +151,24 @@ class AlarmRingService : android.app.Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        taskId = intent.getStringExtra(AlarmReceiver.EXTRA_TASK_ID) ?: ""
-        title = intent.getStringExtra(AlarmReceiver.EXTRA_TITLE) ?: getString(R.string.app_name)
+        val newTaskId = intent.getStringExtra(AlarmReceiver.EXTRA_TASK_ID) ?: ""
+        val newTitle = intent.getStringExtra(AlarmReceiver.EXTRA_TITLE) ?: getString(R.string.app_name)
+
+        // Round-3b defect 8: if a second alarm starts while this service is
+        // still ringing for a DIFFERENT task, stop the old ring cleanly first
+        // (sound/vibration/auto-stop) so only the newest alarm sounds.
+        if (taskId.isNotBlank() && taskId != newTaskId && (player != null || autoStopJob?.isActive == true)) {
+            Log.i(TAG, "Replacing active ring for task $taskId with new ring for task $newTaskId; stopping old sound first")
+            stopRinging()
+        }
+
+        taskId = newTaskId
+        title = newTitle
 
         val notification = buildRingNotification()
-        startForeground(NOTIFICATION_ID_BASE + (taskId.hashCode() and 0xFFF), notification)
+        // Round-3b defect 6: full 32-bit hash (not a 0xFFF mask) so two tasks
+        // can never collide on the foreground notification id.
+        startForeground(NOTIFICATION_ID_BASE + taskId.hashCode(), notification)
 
         startSoundAndVibration()
         scheduleAutoStop()
@@ -214,7 +275,8 @@ class AlarmRingService : android.app.Service() {
 
         val contentIntent = PendingIntent.getActivity(
             this,
-            2000 + (taskId.hashCode() and 0xFFF),
+            // Round-3b defect 6: full 32-bit hash, not a 0xFFF mask.
+            2000 + taskId.hashCode(),
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -222,7 +284,19 @@ class AlarmRingService : android.app.Service() {
         val dismissIntent = actionIntent(this, taskId, snooze = false)
         val snoozeIntent = actionIntent(this, taskId, snooze = true)
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        // Round-3b defect 4: full-screen intent ONLY when the user may actually
+        // show it. On API 34+ check canUseFullScreenIntent(); below 34 the
+        // permission is install-time but the ring service still respects the
+        // user's SettingsStore.alarmFullScreenIntent preference (wired honestly
+        // here; previously that preference was dead code). When denied, the
+        // notification stays a heads-up with Dismiss/Snooze actions, and
+        // [AlarmReceiver] still starts the ring service, so sound + vibration
+        // happen either way.
+        val fullScreenAllowed = AlarmActivity.canShowFullScreen(this) &&
+            runCatching {
+                kotlinx.coroutines.runBlocking { SettingsStore(this@AlarmRingService).alarmFullScreenIntent() }
+            }.getOrDefault(true)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(getString(R.string.alarm_notification_title, title))
             .setContentText(getString(R.string.alarm_notification_body))
@@ -233,7 +307,22 @@ class AlarmRingService : android.app.Service() {
             .setContentIntent(contentIntent)
             .addAction(0, getString(R.string.alarm_action_snooze), snoozeIntent)
             .addAction(0, getString(R.string.alarm_action_dismiss), dismissIntent)
-            .build()
+        if (fullScreenAllowed) {
+            val fullScreenIntent = PendingIntent.getActivity(
+                this,
+                taskId.hashCode() xor 0x7A110000.toInt(),
+                Intent(this, AlarmActivity::class.java).apply {
+                    putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                    putExtra(AlarmReceiver.EXTRA_TITLE, title)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setFullScreenIntent(fullScreenIntent, true)
+        } else {
+            Log.i(TAG, "Full-screen intent denied for task $taskId; using heads-up notification with actions")
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
