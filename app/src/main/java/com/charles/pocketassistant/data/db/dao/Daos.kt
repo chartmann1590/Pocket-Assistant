@@ -97,6 +97,14 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :taskId LIMIT 1")
     suspend fun getById(taskId: String): TaskEntity?
 
+    /** Round-3 alarms: all open tasks with a due time, ordered by due date. */
+    @Query("SELECT * FROM tasks WHERE isDone = 0 AND dueAt IS NOT NULL ORDER BY dueAt ASC")
+    suspend fun getAllOpenWithDue(): List<TaskEntity>
+
+    /** Round-3 snooze: suppress an alarm until [snoozedUntilMillis] (null clears it). */
+    @Query("UPDATE tasks SET snoozedUntilMillis = :snoozedUntilMillis WHERE id = :taskId")
+    suspend fun setSnoozedUntil(taskId: String, snoozedUntilMillis: Long?)
+
     @Query("DELETE FROM tasks WHERE itemId = :itemId")
     suspend fun deleteByItemId(itemId: String)
 

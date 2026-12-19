@@ -90,4 +90,12 @@ object TaskSchemaSql {
      */
     const val BACKFILL_RECURRENCE_ANCHOR_V3_TO_V4: String =
         "UPDATE `tasks` SET `recurrenceAnchor` = `dueAtLocal` WHERE `recurrence` != 'NONE'"
+
+    /**
+     * The v4 -> v5 migration body (round 3 alarms): one non-destructive ALTER
+     * TABLE ADD COLUMN for the alarm-snooze column. Existing rows keep NULL
+     * (= not snoozed), matching the Room entity default.
+     */
+    const val ALTER_TASKS_V4_TO_V5: String =
+        "ALTER TABLE `tasks` ADD COLUMN `snoozedUntilMillis` INTEGER"
 }

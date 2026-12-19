@@ -1,5 +1,6 @@
 package com.charles.pocketassistant.data.db.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -76,7 +77,15 @@ data class TaskEntity(
     /** Last modification timestamp; updated by setDone and any recurring-advance write. */
     val updatedAt: Long = 0L,
     /** When the task was completed (null while open). */
-    val completedAt: Long? = null
+    val completedAt: Long? = null,
+    /**
+     * Round-3 alarm snooze: epoch millis until which the alarm for this task is
+     * suppressed; null when not snoozed. Set when the user hits Snooze on an
+     * alarm; cleared when the snooze expires or is handled. Never touches
+     * [dueAtLocal], [recurrenceAnchor] or completion state.
+     */
+    @ColumnInfo(name = "snoozedUntilMillis", defaultValue = "NULL")
+    val snoozedUntilMillis: Long? = null
 )
 
 @Entity(
