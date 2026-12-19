@@ -20,13 +20,13 @@ Branch: laura/offline-ai-tasks. Scope: alarms only.
 ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 
 ## Plan / status
-- [ ] D1+D3: AlarmScheduler.sync + pure nextAlarmTime; ViewModels.toggle re-reads row
-- [ ] D2: receiver re-arms recurring on fire; snooze fires re-arm; dismiss/auto-stop keep next
-- [ ] D4: AlarmActivity full-screen lock UI + fullScreenIntent gating
-- [ ] D5: permission rows UI + drop USE_EXACT_ALARM
-- [ ] D6-9: PendingIntent identity, setAlarmsEnabled sync, media leak, manifest boot filters
-- [ ] Tests: nextAlarmTime unit tests + AlarmManager shadow assertions (or documented gaps)
-- [ ] Full green: testDebugUnitTest, lintDebug, assembleDebug, assembleDebugAndroidTest
+- [x] D1+D3: AlarmScheduler.sync + pure nextAlarmTime; ViewModels.toggle re-reads row
+- [x] D2: receiver re-arms recurring on fire; snooze fires re-arm; dismiss/auto-stop keep next
+- [x] D4: AlarmActivity full-screen lock UI + fullScreenIntent gating
+- [x] D5: permission rows UI + drop USE_EXACT_ALARM
+- [x] D6-9: PendingIntent identity, setAlarmsEnabled sync, media leak, manifest boot filters
+- [x] Tests: nextAlarmTime unit tests (8 new) + AlarmManager shadow assertions documented
+- [x] Full green: testDebugUnitTest (156), lintDebug (0 new errors), assembleDebug, assembleDebugAndroidTest
 - [ ] Push once at end; check CI at most twice
 
 ## Log lines (grep-verified, for device steps)
