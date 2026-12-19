@@ -30,11 +30,66 @@ ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
 - [ ] Push once at end; check CI at most twice
 
 ## Log lines (grep-verified, for device steps)
-- AlarmScheduler: "Scheduled exact/inexact alarm for task <id> at <millis>", "Cancelled alarm for task <id>", "rescheduleAll: N alarm(s) set from M open task(s)", "Alarms disabled in settings; not scheduling task <id>", "Task <id> fire time <millis> is in the past; no alarm", "Task <id> missed its occurrence; scheduled next at <millis>", "Exact alarm denied for task <id>; using inexact"
-- AlarmReceiver: "Alarm fired for task <id>", "Task <id> missing or done, skipping alarm", "Failed to start alarm ring service"
-- AlarmRingService: "Alarm ringing for task <id>: <title>", "Alarm tone started", "Vibration started", "Auto-stop after 300000ms — stopping alarm", "Alarm stopped for task <id>", "Failed to start alarm service"
-- AlarmActionReceiver: "Received Snooze/Dismiss for task <id>", "Task <id> snoozed until <millis> (<n> min)", "Task <id> dismissed (not completed, not deleted)", "Task <id> not found for action; nothing to do"
+- AlarmScheduler: "Alarms disabled in settings; not scheduling task <id>", "Task <id> is done; no alarm", "Task <id> has no future alarm time (no due or past one-off); no alarm", "Scheduled exact/inexact alarm for task <id> at <millis>", "Exact alarm denied for task <id>; using inexact", "Cancelled alarm for task <id>", "Alarms disabled; rescheduleAll is a no-op", "Task <id> rolled forward; scheduled next at <millis>", "rescheduleAll: N alarm(s) set from M open task(s)"
+- AlarmReceiver: "Alarm broadcast without task id, ignoring", "Alarm fired for task <id>", "Task <id> missing or done, skipping alarm", "Task <id> is recurring; armed next occurrence at <millis>", "Failed to start alarm ring service"
+- AlarmRingService: "Failed to start alarm service; posting fallback notification", "Could not start alarm activity as fallback", "Fallback notification failed", "Replacing active ring for task <id> with new ring for task <id>", "Alarm ringing for task <id>: <title>", "Alarm tone started", "Vibration started", "Auto-stop after 300000ms — stopping alarm", "Full-screen intent denied for task <id>; using heads-up notification with actions", "Alarm stopped for task <id>"
+- AlarmActionReceiver: "Action received without task id; ignoring", "Received Snooze/Dismiss for task <id>", "Task <id> not found for action; nothing to do", "Task <id> snoozed until <millis> (<n> min)", "Task <id> dismissed (not completed, not deleted)"
+- AlarmActivity: "AlarmActivity launched without task id; finishing", "Alarm screen action: Snooze/Dismiss for task <id>", "AlarmActivity tone started", "AlarmActivity vibration started", "Could not load due text for task <id>"
 - AlarmBootReceiver: "Received <action>; rescheduling task alarms"
+- SettingsViewModel: "Alarms disabled; cancelled all open task alarms"
+
+## Device verification steps (defect 10)
+
+No reboot required. Use MY_PACKAGE_REPLACED reinstall route.
+
+### Prerequisites
+```
+adb shell appops set com.charles.pocketassistant SCHEDULE_EXACT_ALARM allow
+adb shell appops set com.charles.pocketassistant USE_FULL_SCREEN_INTENT allow
+adb shell pm grant com.charles.pocketassistant android.permission.POST_NOTIFICATIONS
+```
+
+### Verify alarm scheduling
+```
+adb logcat -s AlarmScheduler:* AlarmReceiver:* AlarmRingService:* AlarmActionReceiver:* AlarmBootReceiver:* SettingsViewModel:*
+adb shell dumpsys alarm | grep -A2 pocketassistant
+```
+
+### Test exact alarm denied path
+```
+adb shell appops set com.charles.pocketassistant SCHEDULE_EXACT_ALARM deny
+# Schedule a task alarm, expect log "Exact alarm denied for task <id>; using inexact"
+adb shell appops set com.charles.pocketassistant SCHEDULE_EXACT_ALARM allow
+```
+
+### Test full-screen intent denied path
+```
+adb shell appops set com.charles.pocketassistant USE_FULL_SCREEN_INTENT deny
+# Trigger alarm, expect log "Full-screen intent denied for task <id>; using heads-up notification with actions"
+adb shell appops set com.charles.pocketassistant USE_FULL_SCREEN_INTENT allow
+```
+
+### Test notification permission denied path
+```
+adb shell pm revoke com.charles.pocketassistant android.permission.POST_NOTIFICATIONS
+# Open Settings > Alarms, tap Notifications row, grant permission
+adb shell pm grant com.charles.pocketassistant android.permission.POST_NOTIFICATIONS
+```
+
+### Test MY_PACKAGE_REPLACED (reinstall route, no reboot)
+```
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+# Expect log "Received MY_PACKAGE_REPLACED; rescheduling task alarms"
+```
+
+### Test alarms enabled toggle
+```
+# Toggle alarms off in Settings > Alarms
+# Expect log "Alarms disabled; cancelled all open task alarms"
+# Verify: adb shell dumpsys alarm | grep -A2 pocketassistant (should show no alarms)
+# Toggle alarms on
+# Expect log "rescheduleAll: N alarm(s) set from M open task(s)"
+```
 
 ## Session log 2026-12-18
 
