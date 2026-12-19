@@ -650,7 +650,8 @@ class AssistantViewModel @Inject constructor(
     private val ollamaRepositoryImpl: OllamaRepositoryImpl,
     private val reminderScheduler: ReminderScheduler,
     private val smartReplyEngine: com.charles.pocketassistant.ml.SmartReplyEngine,
-    private val directAnswerEngine: DirectAnswerEngine
+    private val directAnswerEngine: DirectAnswerEngine,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
     private companion object {
         // ~6000 chars ≈ ~1500 tokens, leaving room for prompt template + question + response
@@ -999,17 +1000,18 @@ class AssistantViewModel @Inject constructor(
                 )
                 when (action.type) {
                     "create_task" -> {
-                        taskRepository.addTask(
-                            TaskEntity(
-                                id = UUID.randomUUID().toString(),
-                                itemId = itemId,
-                                title = action.title,
-                                details = action.details.ifBlank { null },
-                                dueAt = action.scheduledForMillis,
-                                isDone = false,
-                                createdAt = now
-                            )
+                        val created = TaskEntity(
+                            id = UUID.randomUUID().toString(),
+                            itemId = itemId,
+                            title = action.title,
+                            details = action.details.ifBlank { null },
+                            dueAt = action.scheduledForMillis,
+                            isDone = false,
+                            createdAt = now
                         )
+                        taskRepository.addTask(created)
+                        // Round 3: alarms for the new task (no-op unless enabled)
+                        com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, created)
                         action.copy(
                             status = AssistantActionStatus.CONFIRMED,
                             feedback = "Task added."
@@ -1314,17 +1316,17 @@ class AssistantViewModel @Inject constructor(
                 )
                 when (action.type) {
                     "create_task" -> {
-                        taskRepository.addTask(
-                            TaskEntity(
-                                id = UUID.randomUUID().toString(),
-                                itemId = itemId,
-                                title = action.title,
-                                details = action.details.ifBlank { null },
-                                dueAt = action.scheduledForMillis,
-                                isDone = false,
-                                createdAt = now
-                            )
+                        val created = TaskEntity(
+                            id = UUID.randomUUID().toString(),
+                            itemId = itemId,
+                            title = action.title,
+                            details = action.details.ifBlank { null },
+                            dueAt = action.scheduledForMillis,
+                            isDone = false,
+                            createdAt = now
                         )
+                        taskRepository.addTask(created)
+                        com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, created)
                         action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Task added.")
                     }
                     "create_reminder" -> {
@@ -1344,17 +1346,17 @@ class AssistantViewModel @Inject constructor(
                             action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Reminder set.")
                         } else {
                             // No date — create as task instead
-                            taskRepository.addTask(
-                                TaskEntity(
-                                    id = UUID.randomUUID().toString(),
-                                    itemId = itemId,
-                                    title = action.title,
-                                    details = action.details.ifBlank { null },
-                                    dueAt = null,
-                                    isDone = false,
-                                    createdAt = now
-                                )
+                            val fallbackTask = TaskEntity(
+                                id = UUID.randomUUID().toString(),
+                                itemId = itemId,
+                                title = action.title,
+                                details = action.details.ifBlank { null },
+                                dueAt = null,
+                                isDone = false,
+                                createdAt = now
                             )
+                            taskRepository.addTask(fallbackTask)
+                            com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, fallbackTask)
                             action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Added as task (no date given).")
                         }
                     }
@@ -1549,7 +1551,8 @@ class ItemDetailViewModel @Inject constructor(
     private val aiRepository: AiRepository,
     private val taskRepository: TaskRepository,
     private val reminderScheduler: ReminderScheduler,
-    private val calendarSyncHelper: com.charles.pocketassistant.util.CalendarSyncHelper
+    private val calendarSyncHelper: com.charles.pocketassistant.util.CalendarSyncHelper,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
     fun observeItem(itemId: String) = itemRepository.observeById(itemId)
     fun observeLatestResult(itemId: String) = aiRepository.observeLatest(itemId)
@@ -1601,6 +1604,15 @@ class ItemDetailViewModel @Inject constructor(
     val deleted: StateFlow<Boolean> = _deleted
 
     fun deleteItem(itemId: String) = viewModelScope.launch {
+        // Round-3: cancel every pending alarm for the item's tasks BEFORE the
+        // cascade delete wipes the rows (the DAO delete is fire-and-forget and
+        // we cannot enumerate task ids afterwards).
+        val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+        for (task in db.taskDao().getAll()) {
+            if (task.itemId == itemId) {
+                com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
+            }
+        }
         itemRepository.delete(itemId)
         _deleted.value = true
     }
@@ -1643,17 +1655,17 @@ class ItemDetailViewModel @Inject constructor(
     }
 
     fun addTaskFromExtraction(itemId: String, title: String, details: String?) = viewModelScope.launch {
-        taskRepository.addTask(
-            TaskEntity(
-                id = UUID.randomUUID().toString(),
-                itemId = itemId,
-                title = title,
-                details = details,
-                dueAt = null,
-                isDone = false,
-                createdAt = System.currentTimeMillis()
-            )
+        val task = TaskEntity(
+            id = UUID.randomUUID().toString(),
+            itemId = itemId,
+            title = title,
+            details = details,
+            dueAt = null,
+            isDone = false,
+            createdAt = System.currentTimeMillis()
         )
+        taskRepository.addTask(task)
+        com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)
     }
 
     fun createReminder(itemId: String, title: String, remindAt: Long) = viewModelScope.launch {
@@ -1672,7 +1684,10 @@ class ItemDetailViewModel @Inject constructor(
 }
 
 @HiltViewModel
-class TasksViewModel @Inject constructor(private val taskRepository: TaskRepository) : ViewModel() {
+class TasksViewModel @Inject constructor(
+    private val taskRepository: TaskRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
+) : ViewModel() {
     private fun startOfDay(now: Long): Long {
         val zone = java.util.TimeZone.getDefault()
         val cal = java.util.Calendar.getInstance(zone).apply { timeInMillis = now }
@@ -1694,6 +1709,13 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
 
     fun toggle(task: TaskEntity) = viewModelScope.launch {
         taskRepository.setDone(task.id, !task.isDone)
+        if (!task.isDone) {
+            // Re-opened -> alarm may apply again
+            com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task.copy(isDone = false))
+        } else {
+            // Completed -> cancel its alarm
+            com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
+        }
     }
 
     /**
@@ -1710,19 +1732,19 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
         if (title.isBlank()) return@launch
         val zone = timeZone ?: java.time.ZoneId.systemDefault().id
         val dueAt = dueAtLocal?.let { RecurrenceEngine.localStringToMillis(it, zone) }
-        taskRepository.addTask(
-            TaskEntity(
-                id = UUID.randomUUID().toString(),
-                itemId = null,
-                title = title.trim(),
-                details = null,
-                dueAt = dueAt,
-                isDone = false,
-                createdAt = System.currentTimeMillis(),
-                timeZone = zone,
-                dueAtLocal = dueAtLocal,
-            )
+        val task = TaskEntity(
+            id = UUID.randomUUID().toString(),
+            itemId = null,
+            title = title.trim(),
+            details = null,
+            dueAt = dueAt,
+            isDone = false,
+            createdAt = System.currentTimeMillis(),
+            timeZone = zone,
+            dueAtLocal = dueAtLocal,
         )
+        taskRepository.addTask(task)
+        com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)
     }
 
     /**
@@ -1742,22 +1764,22 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
     ) = viewModelScope.launch {
         if (title.isBlank()) return@launch
         val dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone)
-        taskRepository.addTask(
-            TaskEntity(
-                id = UUID.randomUUID().toString(),
-                itemId = null,
-                title = title.trim(),
-                details = null,
-                dueAt = dueAt,
-                isDone = false,
-                createdAt = System.currentTimeMillis(),
-                recurrence = recurrence.name,
-                timeZone = timeZone,
-                dueAtLocal = dueAtLocal,
-                recurrenceAnchor = recurrenceAnchor ?: dueAtLocal,
-                feb29Policy = feb29Policy.name
-            )
+        val task = TaskEntity(
+            id = UUID.randomUUID().toString(),
+            itemId = null,
+            title = title.trim(),
+            details = null,
+            dueAt = dueAt,
+            isDone = false,
+            createdAt = System.currentTimeMillis(),
+            recurrence = recurrence.name,
+            timeZone = timeZone,
+            dueAtLocal = dueAtLocal,
+            recurrenceAnchor = recurrenceAnchor ?: dueAtLocal,
+            feb29Policy = feb29Policy.name
         )
+        taskRepository.addTask(task)
+        com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)
     }
 }
 
@@ -1782,7 +1804,15 @@ data class SettingsUiState(
     val showPromptDebug: Boolean = false,
     val dataToolsMessage: String = "",
     val localModelSelfTestMessage: String = "",
-    val localModelSelfTestRunning: Boolean = false
+    val localModelSelfTestRunning: Boolean = false,
+    // Round 3: alarm settings
+    val alarmEnabled: Boolean = true,
+    val alarmSnoozeMinutes: Int = 10,
+    val alarmSoundEnabled: Boolean = true,
+    val alarmVibrationEnabled: Boolean = true,
+    val alarmAutoStopMinutes: Int = 5,
+    val alarmPermissionStatus: String = "unknown",
+    val alarmPermissionHint: String = ""
 )
 
 @HiltViewModel
@@ -1794,8 +1824,11 @@ class SettingsViewModel @Inject constructor(
     private val localModelManager: LocalModelManager,
     private val dataMaintenanceRepository: DataMaintenanceRepository,
     private val localLlmEngine: LocalLlmEngine,
-    private val updateRepository: UpdateRepository
+    private val updateRepository: UpdateRepository,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
+    private val settingsStore: com.charles.pocketassistant.data.datastore.SettingsStore =
+        com.charles.pocketassistant.data.datastore.SettingsStore(appContext)
     private val _updateCheckState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateCheckState: StateFlow<UpdateCheckUiState> = _updateCheckState
 
@@ -1857,7 +1890,26 @@ class SettingsViewModel @Inject constructor(
                 showPromptDebug = s.showPromptDebug,
                 dataToolsMessage = dataToolsMessage,
                 localModelSelfTestMessage = selfTestMessage,
-                localModelSelfTestRunning = selfTestRunning
+                localModelSelfTestRunning = selfTestRunning,
+                alarmEnabled = s.alarmsEnabled,
+                alarmSnoozeMinutes = s.alarmSnoozeMinutes,
+                alarmSoundEnabled = s.alarmSoundEnabled,
+                alarmVibrationEnabled = s.alarmVibrateEnabled,
+                alarmPermissionStatus = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    if (appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
+                        "granted"
+                    } else {
+                        "denied"
+                    }
+                } else {
+                    "not_required"
+                },
+                alarmPermissionHint = if (android.os.Build.VERSION.SDK_INT >= 31 &&
+                    !appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
+                    "Exact alarms are disabled. Alarms will use inexact timing. Tap to open alarm settings."
+                } else {
+                    ""
+                }
             )
         }
         .combine(ollamaRemoteModelsState) { ui, models -> ui.copy(ollamaRemoteModels = models) }
@@ -1916,6 +1968,24 @@ class SettingsViewModel @Inject constructor(
     fun togglePromptDebug(enabled: Boolean) = viewModelScope.launch {
         settingsRepository.update { it.copy(showPromptDebug = enabled) }
     }
+
+    // --- Round 3: alarm settings ---
+
+    fun setAlarmsEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAlarmsEnabled(enabled)
+    }
+
+    fun setAlarmSoundEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAlarmSoundEnabled(enabled)
+    }
+
+    fun setAlarmVibrateEnabled(enabled: Boolean) = viewModelScope.launch {
+        settingsStore.setAlarmVibrateEnabled(enabled)
+    }
+
+    fun setAlarmSnoozeMinutes(minutes: Int) = viewModelScope.launch {
+        settingsStore.setAlarmSnoozeMinutes(minutes)
+    }
     fun refreshOllamaModels() = viewModelScope.launch {
         val s = settingsRepository.settings.first()
         if (s.ollamaBaseUrl.isBlank()) {
@@ -1962,6 +2032,13 @@ class SettingsViewModel @Inject constructor(
         dataToolsState.value = dataMaintenanceRepository.addDemoData()
     }
     fun clearLocalData() = viewModelScope.launch {
+        // Round-3: cancel every pending alarm before wiping the database —
+        // clearAllTables() removes the task rows, so afterwards we can no
+        // longer enumerate which task ids had alarms armed.
+        val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+        for (task in db.taskDao().getAll()) {
+            com.charles.pocketassistant.alarm.AlarmScheduler.cancel(appContext, task.id)
+        }
         dataToolsState.value = dataMaintenanceRepository.clearAllLocalData()
     }
 }
@@ -2094,7 +2171,8 @@ class RewardsViewModel @Inject constructor(
 @HiltViewModel
 class ImportExportViewModel @Inject constructor(
     val repository: TaskRepository,
-    private val reminderScheduler: ReminderScheduler
+    private val reminderScheduler: ReminderScheduler,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
     // Repository is exposed directly for file operations in ImportExportScreen
 
@@ -2120,6 +2198,14 @@ class ImportExportViewModel @Inject constructor(
                     remindAt = due
                 )
             } catch (_: Exception) { }
+            // Round-3: also arm the offline alarm for each future imported task.
+            // AlarmsScheduler.schedule() itself skips done/past/no-due tasks,
+            // but the guards above keep the two schedulers consistent.
+            viewModelScope.launch {
+                try {
+                    com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, t)
+                } catch (_: Exception) { }
+            }
         }
     }
 

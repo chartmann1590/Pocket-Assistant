@@ -88,11 +88,34 @@ object AppModule {
         }
     }
 
+    /**
+     * Round-3 migration: adds `snoozedUntilMillis` (nullable INTEGER) to
+     * `tasks` for alarm snooze state. Non-destructive; existing rows get NULL
+     * (= not snoozed), matching the Room entity default.
+     */
+    private val migration4To5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(com.charles.pocketassistant.data.db.TaskSchemaSql.ALTER_TASKS_V4_TO_V5)
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDb(@ApplicationContext context: Context): PocketAssistantDatabase =
         Room.databaseBuilder(context, PocketAssistantDatabase::class.java, "pocket_assistant.db")
-            .addMigrations(migration1To2, migration2To3, migration3To4)
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+            .build()
+
+    /**
+     * Round-3: Hilt-backed singleton instance for code that runs outside the
+     * Hilt graph (receivers, services, schedulers). Same builder and
+     * migrations as [provideDb]; Room caches the instance per builder key, so
+     * both paths share one database.
+     */
+    @Singleton
+    fun instance(context: Context): PocketAssistantDatabase =
+        Room.databaseBuilder(context.applicationContext, PocketAssistantDatabase::class.java, "pocket_assistant.db")
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
             .build()
 
     @Provides fun provideItemDao(db: PocketAssistantDatabase): ItemDao = db.itemDao()
