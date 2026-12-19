@@ -1,0 +1,30 @@
+# Round 3b — alarm scheduling fixes + lock-screen alarm (RETRY)
+
+Session: fresh retry of failed ses_d71e64e17ffe (0 code written; clone was clean at 246fb67).
+Branch: laura/offline-ai-tasks. Scope: alarms only.
+
+## Defect list (what code does NOT do today)
+
+1. TasksViewModel.toggle() inverted + stale task: setDone(task.id, !task.isDone) then uses the stale `task` copy to schedule/cancel; completing a recurring task early still rings the old occurrence; reopening cancels. No Room re-read after mutation.
+2. Fired recurring alarm never replaced: receiver only rings; dismiss clears snooze marker only; auto-stop stops. A dismissed annual alarm loses the next occurrence until a reboot/manual reschedule. Snooze fires do not re-arm.
+3. Past-due recurring tasks get no alarm outside boot: schedule() no-ops past times; scheduleRemindersForImported() skips due<=now. No pure nextAlarmTime(task, now) helper.
+4. No full-screen lock-screen UI: no AlarmActivity, no setShowWhenLocked/setTurnScreenOn; ring notification lacks full-screen intent path; unused alarmFullScreenIntent setting exists.
+5. No permission UI: no tappable rows for exact alarms / notifications / full-screen intent; manifest carries USE_EXACT_ALARM (Play-restricted).
+6. Identity collisions: notification ids = hashCode and 0xFFF mask (12 bits); action codes 16 bits; extras not part of PendingIntent identity.
+7. setAlarmsEnabled only flips the pref; off does not cancel alarms, on does not reschedule.
+8. Second alarm while ringing leaks first MediaPlayer/auto-stop; startForegroundService failure path does not post fallback notification with actions.
+9. Manifest has LOCKED_BOOT_COMPLETED (Room is not device-protected) — should be dropped; BOOT_COMPLETED / MY_PACKAGE_REPLACED / TIME_SET / TIMEZONE_CHANGED stay.
+10. Round-3 report claimed things code doesn't do (deep-link button, rescheduleAll after completion, logcat lines) — this file must describe only what code does.
+
+## Round-3 sound parts (NOT redone)
+ring service basics, boot receiver, snooze marker, v5 migration, Part 0 tests.
+
+## Plan / status
+- [ ] D1+D3: AlarmScheduler.sync + pure nextAlarmTime; ViewModels.toggle re-reads row
+- [ ] D2: receiver re-arms recurring on fire; snooze fires re-arm; dismiss/auto-stop keep next
+- [ ] D4: AlarmActivity full-screen lock UI + fullScreenIntent gating
+- [ ] D5: permission rows UI + drop USE_EXACT_ALARM
+- [ ] D6-9: PendingIntent identity, setAlarmsEnabled sync, media leak, manifest boot filters
+- [ ] Tests: nextAlarmTime unit tests + AlarmManager shadow assertions (or documented gaps)
+- [ ] Full green: testDebugUnitTest, lintDebug, assembleDebug, assembleDebugAndroidTest
+- [ ] Push once at end; check CI at most twice
