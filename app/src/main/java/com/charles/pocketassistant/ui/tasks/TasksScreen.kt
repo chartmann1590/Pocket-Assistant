@@ -129,7 +129,14 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
             )
             
             if (snapshot.recurrence == Recurrence.NONE) {
-                vm.addManualTask(snapshot.title)
+                // Round-2d defect 1: a one-time task with a picked date keeps
+                // it. dueAtLocal/timeZone are persisted and dueAt is computed
+                // in the task's own zone (same engine as recurring tasks).
+                vm.addManualTask(
+                    title = snapshot.title,
+                    dueAtLocal = mapped.dueAtLocal,
+                    timeZone = mapped.timeZone ?: zoneId,
+                )
             } else {
                 vm.addRecurringTask(
                     title = snapshot.title,
@@ -287,7 +294,13 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                                     )
                                     
                                     if (repeat == Recurrence.NONE) {
-                                        vm.addManualTask(newTask)
+                                        // Round-2d defect 1: one-time task with
+                                        // a picked date keeps it (see above).
+                                        vm.addManualTask(
+                                            title = newTask,
+                                            dueAtLocal = mapped.dueAtLocal,
+                                            timeZone = mapped.timeZone ?: zoneId.id,
+                                        )
                                     } else {
                                         vm.addRecurringTask(
                                             title = newTask,
@@ -311,8 +324,11 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     }
                 }
                 
-                // Show currently selected date/time so user sees what will be saved
-                if (newTask.isNotBlank() && repeat != Recurrence.NONE) {
+                // Show currently selected date/time so user sees what will be
+                // saved. Round-2d defect 1: shown for one-time tasks too —
+                // the picker now persists the date for NONE recurrence as
+                // well, so hiding it was misleading.
+                if (newTask.isNotBlank()) {
                     val dateFormatter = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault())
                     val timeFormatter = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
                     val selectedDateTime = "${dateFormatter.format(java.util.Date.from(selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()))} at ${timeFormatter.format(java.util.Date.from(selectedDate.atTime(selectedHour, selectedMinute).atZone(java.time.ZoneId.systemDefault()).toInstant()))}"

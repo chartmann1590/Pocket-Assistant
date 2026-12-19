@@ -1696,17 +1696,31 @@ class TasksViewModel @Inject constructor(private val taskRepository: TaskReposit
         taskRepository.setDone(task.id, !task.isDone)
     }
 
-    fun addManualTask(title: String) = viewModelScope.launch {
+    /**
+     * Add a one-time task. Round-2d defect 1: [dueAtLocal]/[timeZone] persist
+     * the picked date for NONE-recurrence tasks; dueAt is computed in the
+     * task's own zone with the same engine the recurring path uses, so the
+     * stored wall time and the stored instant always agree.
+     */
+    fun addManualTask(
+        title: String,
+        dueAtLocal: String? = null,
+        timeZone: String? = null,
+    ) = viewModelScope.launch {
         if (title.isBlank()) return@launch
+        val zone = timeZone ?: java.time.ZoneId.systemDefault().id
+        val dueAt = dueAtLocal?.let { RecurrenceEngine.localStringToMillis(it, zone) }
         taskRepository.addTask(
             TaskEntity(
                 id = UUID.randomUUID().toString(),
                 itemId = null,
                 title = title.trim(),
                 details = null,
-                dueAt = null,
+                dueAt = dueAt,
                 isDone = false,
-                createdAt = System.currentTimeMillis()
+                createdAt = System.currentTimeMillis(),
+                timeZone = zone,
+                dueAtLocal = dueAtLocal,
             )
         )
     }
@@ -2086,7 +2100,13 @@ class ImportExportViewModel @Inject constructor(
 
     /**
      * Schedules reminders for every imported open task with a future due time
-     * (Round-2c DEFECT 5). Called after a successful import commit.
+     * (Round-2c DEFECT 5, round-2d defect 5). Called after a successful import
+     * commit with the COMMITTED entities (real stored ids).
+     *
+     * Reminder ids are deterministic: a UUIDv5-style name UUID derived from the
+     * task id and reminder kind. Re-importing the same file therefore replaces
+     * the same alarms instead of stacking duplicates, and the id survives
+     * process death (it is not a random value).
      */
     fun scheduleRemindersForImported(tasks: List<TaskEntity>) {
         val now = System.currentTimeMillis()
@@ -2095,11 +2115,22 @@ class ImportExportViewModel @Inject constructor(
             if (t.isDone || due <= now) continue
             try {
                 reminderScheduler.schedule(
-                    reminderId = java.util.UUID.randomUUID().toString(),
+                    reminderId = importedReminderId(t.id, "default"),
                     title = t.title,
                     remindAt = due
                 )
             } catch (_: Exception) { }
         }
+    }
+
+    companion object {
+        /**
+         * Deterministic reminder id for an imported task: same task id + kind
+         * always yields the same id (round-2d defect 5).
+         */
+        fun importedReminderId(taskId: String, kind: String): String =
+            java.util.UUID.nameUUIDFromBytes(
+                ("import:${taskId}:${kind}").toByteArray()
+            ).toString()
     }
 }
