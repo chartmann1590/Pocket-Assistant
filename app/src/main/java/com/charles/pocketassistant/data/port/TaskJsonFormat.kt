@@ -38,6 +38,19 @@ class ImportFormatException(message: String) : Exception(message)
 data class ImportResult(val imported: Int, val duplicatesReplaced: Int)
 
 /**
+ * Round-2d defect 5: commit outcome. [committed] carries the stored entities
+ * with their real ids (re-read after insert), so reminder scheduling keys off
+ * the DB state, not the pre-commit drafts. Carries its own imported/replaced
+ * counters (a plain data class, not an ImportResult subclass — callers that
+ * only need the counts keep using [ImportResult]).
+ */
+data class CommitOutcome(
+    val imported: Int,
+    val duplicatesReplaced: Int,
+    val committed: List<TaskEntity>,
+)
+
+/**
  * Duplicate-id policy for ALL importers: **last write wins, by file order**.
  * Later tasks with the same id replace earlier ones (the DAO insert is REPLACE);
  * no duplicate rows are created. Import is all-or-nothing: the whole file is
@@ -48,7 +61,7 @@ object TaskImportCommit {
     suspend fun commit(
         repo: com.charles.pocketassistant.data.repository.TaskRepository,
         tasks: List<TaskEntity>
-    ): ImportResult {
+    ): CommitOutcome {
         // Round-2c defect 5: the whole list goes in through ONE Room
         // transaction (TaskDao.insertAll is @Transaction), so a failure partway
         // through cannot leave a half-written import behind.
@@ -59,7 +72,11 @@ object TaskImportCommit {
             t
         }
         repo.insertAllTasks(withIds) // atomic, REPLACE strategy
-        return ImportResult(tasks.size, replaced)
+        // Round-2d defect 5: return the committed entities WITH their stored ids
+        // (re-read from the DB after insert), so callers schedule reminders off
+        // what was actually stored instead of off the pre-commit drafts.
+        val committed = repo.getAll().filter { t -> withIds.any { w -> w.id == t.id } }
+        return CommitOutcome(tasks.size, replaced, committed)
     }
 }
 
@@ -261,7 +278,7 @@ object TaskJsonFormat {
 }
 
 class TaskJsonImporter(private val repo: com.charles.pocketassistant.data.repository.TaskRepository) {
-    suspend fun importFromText(json: String): ImportResult {
+    suspend fun importFromText(json: String): CommitOutcome {
         val tasks = TaskJsonFormat.parse(json) // throws before any write
         return TaskImportCommit.commit(repo, tasks)
     }
