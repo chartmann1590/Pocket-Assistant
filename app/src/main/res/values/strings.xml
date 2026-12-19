@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">Pocket Assistant</string>
+
+    <!-- Round-3 alarms -->
+    <string name="alarm_channel_name">Task alarms</string>
+    <string name="alarm_channel_description">Rings and vibrates when a task alarm fires.</string>
+    <string name="alarm_notification_title">Alarm: %1$s</string>
+    <string name="alarm_notification_body">Tap to open the task. Snooze delays the alarm; dismiss silences it without completing the task.</string>
+    <string name="alarm_action_snooze">Snooze</string>
+    <string name="alarm_action_dismiss">Dismiss</string>
 </resources>

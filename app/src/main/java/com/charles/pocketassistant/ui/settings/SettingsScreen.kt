@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
@@ -38,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -382,6 +384,59 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 PrivacyItem("Ollama is optional and user-configured")
                 PrivacyItem("No backend hosted by us")
                 PrivacyItem("Data stays local unless you choose Ollama")
+            }
+
+            // Round 3: Alarms
+            SettingsSection(icon = Icons.Outlined.Alarm, title = "Alarms", iconTint = MaterialTheme.colorScheme.primary) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Enable alarms", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = state.alarmEnabled, onCheckedChange = vm::setAlarmsEnabled)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Alarm sound", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = state.alarmSoundEnabled, onCheckedChange = vm::setAlarmSoundEnabled)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Vibrate", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = state.alarmVibrationEnabled, onCheckedChange = vm::setAlarmVibrateEnabled)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Snooze length (minutes)", style = MaterialTheme.typography.bodyMedium)
+                    // Simple stepper: 5, 10, 15, 20, 30
+                    val snoozeOptions = listOf(5, 10, 15, 20, 30)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        snoozeOptions.forEach { mins ->
+                            FilterChip(
+                                selected = state.alarmSnoozeMinutes == mins,
+                                onClick = { vm.setAlarmSnoozeMinutes(mins) },
+                                label = { Text("$mins") }
+                            )
+                        }
+                    }
+                }
+                if (state.alarmPermissionStatus != "granted" && state.alarmPermissionStatus != "not_required") {
+                    Text(
+                        text = state.alarmPermissionHint.ifBlank { "Exact alarms are not permitted. Alarms will use inexact timing." },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
 
             // Updates

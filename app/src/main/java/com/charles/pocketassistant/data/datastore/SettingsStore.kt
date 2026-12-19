@@ -33,7 +33,19 @@ data class UserSettings(
     val localModelDownloadComplete: Boolean = false,
     val localModelDownloadInProgress: Boolean = false,
     val rewardCredits: Int = 0,
-    val adFreeUntil: Long = 0L
+    val adFreeUntil: Long = 0L,
+    // --- Round 3: real alarms (checklist C) ---
+    val alarmsEnabled: Boolean = true,
+    val alarmSoundEnabled: Boolean = true,
+    val alarmVibrateEnabled: Boolean = true,
+    /** Snooze length in minutes; round-3 spec default 10. */
+    val alarmSnoozeMinutes: Int = 10,
+    /**
+     * When false the app only shows heads-up notifications instead of ringing.
+     * Flipped from the full-screen-intent permission row in settings; never
+     * claimed as granted unless the OS check passed.
+     */
+    val alarmFullScreenIntent: Boolean = false
 )
 
 fun UserSettings.isOllamaConfigured(): Boolean =
@@ -66,6 +78,11 @@ class SettingsStore(private val context: Context) {
         val localModelDownloadInProgress = booleanPreferencesKey("localModelDownloadInProgress")
         val rewardCredits = intPreferencesKey("rewardCredits")
         val adFreeUntil = longPreferencesKey("adFreeUntil")
+        val alarmsEnabled = booleanPreferencesKey("alarmsEnabled")
+        val alarmSoundEnabled = booleanPreferencesKey("alarmSoundEnabled")
+        val alarmVibrateEnabled = booleanPreferencesKey("alarmVibrateEnabled")
+        val alarmSnoozeMinutes = intPreferencesKey("alarmSnoozeMinutes")
+        val alarmFullScreenIntent = booleanPreferencesKey("alarmFullScreenIntent")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -87,7 +104,12 @@ class SettingsStore(private val context: Context) {
             localModelDownloadComplete = prefs[Keys.localModelDownloadComplete] ?: false,
             localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
             rewardCredits = prefs[Keys.rewardCredits] ?: 0,
-            adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L
+            adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+            alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
+            alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
+            alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
+            alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10,
+            alarmFullScreenIntent = prefs[Keys.alarmFullScreenIntent] ?: false
         )
     }
 
@@ -111,7 +133,12 @@ class SettingsStore(private val context: Context) {
                 localModelDownloadComplete = prefs[Keys.localModelDownloadComplete] ?: false,
                 localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
                 rewardCredits = prefs[Keys.rewardCredits] ?: 0,
-                adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L
+                adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+                alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
+                alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
+                alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
+                alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10,
+                alarmFullScreenIntent = prefs[Keys.alarmFullScreenIntent] ?: false
             )
             val next = transform(current)
             prefs[Keys.onboardingComplete] = next.onboardingComplete
@@ -132,6 +159,11 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.localModelDownloadInProgress] = next.localModelDownloadInProgress
             prefs[Keys.rewardCredits] = next.rewardCredits
             prefs[Keys.adFreeUntil] = next.adFreeUntil
+            prefs[Keys.alarmsEnabled] = next.alarmsEnabled
+            prefs[Keys.alarmSoundEnabled] = next.alarmSoundEnabled
+            prefs[Keys.alarmVibrateEnabled] = next.alarmVibrateEnabled
+            prefs[Keys.alarmSnoozeMinutes] = next.alarmSnoozeMinutes.coerceIn(1, 60)
+            prefs[Keys.alarmFullScreenIntent] = next.alarmFullScreenIntent
         }
     }
 
@@ -149,5 +181,35 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLastUpdateCheck(millis: Long) {
         context.dataStore.edit { it[Keys.lastUpdateCheckMillis] = millis }
+    }
+
+    // --- Round 3: alarm settings (one-shot reads for receivers/services) ---
+
+    suspend fun alarmsEnabled(): Boolean = settings.first().alarmsEnabled
+
+    suspend fun alarmSoundEnabled(): Boolean = settings.first().alarmSoundEnabled
+
+    suspend fun alarmVibrateEnabled(): Boolean = settings.first().alarmVibrateEnabled
+
+    suspend fun alarmSnoozeMinutes(): Int = settings.first().alarmSnoozeMinutes
+
+    suspend fun setAlarmsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmsEnabled] = enabled }
+    }
+
+    suspend fun setAlarmSoundEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmSoundEnabled] = enabled }
+    }
+
+    suspend fun setAlarmVibrateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmVibrateEnabled] = enabled }
+    }
+
+    suspend fun setAlarmSnoozeMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.alarmSnoozeMinutes] = minutes.coerceIn(1, 60) }
+    }
+
+    suspend fun setAlarmFullScreenIntent(granted: Boolean) {
+        context.dataStore.edit { it[Keys.alarmFullScreenIntent] = granted }
     }
 }
