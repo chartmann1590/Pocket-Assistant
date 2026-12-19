@@ -47,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -1811,7 +1812,10 @@ data class SettingsUiState(
     val alarmVibrationEnabled: Boolean = true,
     val alarmAutoStopMinutes: Int = 5,
     val alarmPermissionStatus: String = "unknown",
-    val alarmPermissionHint: String = ""
+    val alarmPermissionHint: String = "",
+    // Round-3b defect 5: live permission statuses for tappable rows.
+    val notificationPermissionStatus: String = "unknown",
+    val fullScreenIntentStatus: String = "unknown"
 )
 
 @HiltViewModel
@@ -1855,6 +1859,10 @@ class SettingsViewModel @Inject constructor(
     private val localSelfTestRunningState = MutableStateFlow(false)
     private val ollamaRemoteModelsState = MutableStateFlow<List<String>>(emptyList())
     private val ollamaModelsLoadingState = MutableStateFlow(false)
+    /** Bumped when the user returns from a system permission screen, so the
+     *  Alarms section re-reads live permission state. */
+    private val _permissionRefreshTick = MutableStateFlow(0)
+    val permissionRefreshTick: StateFlow<Int> = _permissionRefreshTick.asStateFlow()
     val state = settingsRepository.settings
         .combine(dataToolsState) { s, dataToolsMessage -> s to dataToolsMessage }
         .combine(downloadState) { (s, dataToolsMessage), downloadState ->
@@ -1908,14 +1916,31 @@ class SettingsViewModel @Inject constructor(
                     "Exact alarms are disabled. Alarms will use inexact timing. Tap to open alarm settings."
                 } else {
                     ""
+                },
+                notificationPermissionStatus = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    if (appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "denied"
+                } else {
+                    "not_required"
+                },
+                fullScreenIntentStatus = if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    val nm = appContext.getSystemService(android.app.NotificationManager::class.java)
+                    if (nm.canUseFullScreenIntent()) "granted" else "denied"
+                } else {
+                    "not_required"
                 }
             )
         }
         .combine(ollamaRemoteModelsState) { ui, models -> ui.copy(ollamaRemoteModels = models) }
         .combine(ollamaModelsLoadingState) { ui, loading -> ui.copy(ollamaModelsLoading = loading) }
+        .combine(_permissionRefreshTick) { ui, _ -> ui }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
     private val _testMessage = MutableStateFlow("")
     val testMessage: StateFlow<String> = _testMessage
+
+    fun onPermissionScreenReturned() {
+        _permissionRefreshTick.value++
+    }
 
     init {
         viewModelScope.launch {

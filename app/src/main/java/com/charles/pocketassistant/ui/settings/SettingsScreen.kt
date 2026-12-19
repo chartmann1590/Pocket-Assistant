@@ -52,6 +52,13 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -64,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,6 +93,16 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
     val updateCheckState by vm.updateCheckState.collectAsState()
     val uriHandler = LocalUriHandler.current
     var showSponsorModal by remember { mutableStateOf(false) }
+    // Round-3b defect 5: tappable permission rows + refresh on return.
+    val context = LocalContext.current
+    // Exact alarms request (API 31+): ACTION_REQUEST_SCHEDULE_EXACT_ALARM.
+    val exactAlarmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { vm.onPermissionScreenReturned() }
+    // Notification permission (API 33+): POST_NOTIFICATIONS runtime request.
+    val notificationsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { vm.onPermissionScreenReturned() }
     val selectedProfile = state.availableModels.firstOrNull { it.id == state.selectedLocalModelId } ?: ModelConfig.defaultProfile
     val modes = listOf("Local", "Ollama", "Auto")
     val selectedModeIndex = when (state.aiMode) {
@@ -430,11 +448,39 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         }
                     }
                 }
-                if (state.alarmPermissionStatus != "granted" && state.alarmPermissionStatus != "not_required") {
-                    Text(
-                        text = state.alarmPermissionHint.ifBlank { "Exact alarms are not permitted. Alarms will use inexact timing." },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                // Round-3b defect 5: tappable permission rows.
+                // Exact alarms (API 31+): ACTION_REQUEST_SCHEDULE_EXACT_ALARM.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PermissionRow(
+                        label = "Exact alarms",
+                        granted = state.alarmPermissionStatus == "granted",
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                            exactAlarmLauncher.launch(intent)
+                        }
+                    )
+                }
+                // Notifications (API 33+): runtime POST_NOTIFICATIONS request.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    PermissionRow(
+                        label = "Notifications",
+                        granted = state.notificationPermissionStatus == "granted",
+                        onClick = {
+                            notificationsLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    )
+                }
+                // Full-screen intent (API 34+): ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    PermissionRow(
+                        label = "Full-screen alerts",
+                        granted = state.fullScreenIntentStatus == "granted",
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                                .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                            exactAlarmLauncher.launch(intent)
+                        }
                     )
                 }
             }
@@ -594,6 +640,32 @@ private fun SettingsSection(
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
             content()
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(label: String, granted: Boolean, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (granted) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (granted) "Granted" else "Tap to grant",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
         }
     }
 }
