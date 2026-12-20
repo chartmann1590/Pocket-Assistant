@@ -84,3 +84,8 @@ English only. Text-only (no images). Verify before claiming done.
 ### 2026-12-19 session start
 - Verified: branch laura/offline-ai-tasks, head 0aabd09, clean tree.
 - Next: explore key files (grep-only for big ones), then implement Part 0.
+### 2026-12-20 06:50 — Part 1 engine fixes committed (4de0780)
+- BulkTaskOpsTest: 16/16 green (was 15/16).
+- Full suite: 185 tests / 18 classes, 0 failures, 0 errors, 0 skipped.
+- Fixes: matchesDueWindow nowMillis bug, ReschedulePlanner seconds + moveTo time-of-day preservation, seedDb feb29Policy default, BulkTaskExecutor.ResolvedPlan.nowMillis, BulkTaskApplier.applyComplete deterministic recurring-complete path, RecurrenceEngine.parseLocal date-only string support.
+- Next: Part 2 wiring (AssistantViewModel.send() route through engine, preview/confirm/undo UI, prompt few-shot EN+ES, resource strings).
