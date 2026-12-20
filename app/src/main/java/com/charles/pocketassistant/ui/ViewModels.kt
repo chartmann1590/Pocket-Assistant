@@ -18,6 +18,7 @@ import com.charles.pocketassistant.ai.tasks.BulkTaskApplier
 import com.charles.pocketassistant.ai.tasks.BulkTaskExecutor
 import com.charles.pocketassistant.ai.tasks.BulkTaskPlan
 import com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser
+import com.charles.pocketassistant.ai.tasks.PlanResult
 import com.charles.pocketassistant.ai.tasks.TaskSelectorEvaluator
 import com.charles.pocketassistant.alarm.AlarmScheduler
 import com.charles.pocketassistant.data.datastore.AiMode
@@ -674,6 +675,25 @@ class AssistantViewModel @Inject constructor(
     private companion object {
         // ~6000 chars ≈ ~1500 tokens, leaving room for prompt template + question + response
         const val LOCAL_CONTEXT_CHAR_LIMIT = 6000
+
+        // Round-4: stopwords dropped when extracting the candidate keyword for
+        // the bulk prefilter (EN+ES). Keeps the T-list relevant to the request.
+        val BULK_STOPWORDS = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "into", "your", "have",
+            "please", "can", "could", "should", "would", "will", "just", "about", "them",
+            "they", "their", "there", "then", "than", "when", "what", "which", "who", "how",
+            "all", "every", "each", "some", "any", "task", "tasks", "reminder", "reminders",
+            "mark", "complete", "delete", "remove", "move", "shift", "reschedule", "edit",
+            "change", "update", "list", "show", "add", "create", "new", "due", "overdue",
+            "today", "week", "month", "year", "days", "weeks", "months", "years",
+            "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "en", "con",
+            "por", "para", "que", "mis", "tus", "sus", "mi", "tu", "su", "y", "o", "a",
+            "es", "son", "está", "estan", "marcar", "cumplir", "borrar", "eliminar",
+            "mover", "reprogramar", "editar", "cambiar", "actualizar", "listar", "mostrar",
+            "crear", "agregar", "añadir", "nuevo", "nueva", "vencido", "vencidos", "hoy",
+            "semana", "mes", "año", "dias", "semanas", "meses", "años", "tarea", "tareas",
+            "recordatorio", "recordatorios", "favor", "puedes", "podrías"
+        )
     }
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -754,6 +774,17 @@ class AssistantViewModel @Inject constructor(
                 text = question,
                 createdAt = userCreatedAt
             )
+            // Round-4 Part 2: bulk task-op instructions go through the grounded
+            // engine (LocalLlmEngine -> BulkTaskPlanParser -> preview -> card).
+            // Intercept BEFORE the normal RAG/router path so ordinary Q&A is
+            // untouched and bulk ops never auto-execute.
+            if (isBulkTaskIntent(question)) {
+                val bulkHandled = handleBulkTaskIntent(question, threadId, userCreatedAt)
+                if (bulkHandled) {
+                    generateSmartReplies()
+                    return@launch
+                }
+            }
             val recentItems = itemRepository.getRecent(50)
             val threadHistory = chatRepository.getRecentMessages(threadId, 8)
             val tasks = taskRepository.getOpen(50)
@@ -918,6 +949,153 @@ class AssistantViewModel @Inject constructor(
         _state.value = _state.value.copy(input = reply, smartReplies = emptyList())
     }
 
+    // ---------------------------------------------------------------------
+    // Round-4 Part 2: bulk task operations (grounded, preview-first)
+    // ---------------------------------------------------------------------
+
+    private fun isBulkTaskIntent(question: String): Boolean {
+        val lower = question.lowercase()
+        val verb = listOf(
+            "complete", "mark", "finish", "delete", "remove", "move", "shift",
+            "reschedule", "edit", "change", "update", "list", "show", "add", "create",
+            "cumplir", "marcar", "borrar", "eliminar", "mover", "reprogramar",
+            "editar", "cambiar", "actualizar", "listar", "mostrar", "crear",
+            "agregar", "anadir"
+        ).any { lower.contains(it) }
+        if (!verb) return false
+        val groupCue = listOf(
+            "all ", "all$", "every", "each", "todas", "todos", "cada",
+            "las tareas", "los recordatorios", "tasks", "reminders",
+            "tareas", "recordatorios"
+        ).any { Regex(it).containsMatchIn(lower) }
+        return groupCue
+    }
+
+    /**
+     * Returns true when the bulk path fully handled [question] (answer posted or
+     * preview card proposed). Returns false when the engine is unavailable or
+     * produced nothing usable — the caller then falls through to the normal path.
+     * Parse/preview failures are honest replies: NOTHING changes in the DB.
+     */
+    private suspend fun handleBulkTaskIntent(
+        question: String,
+        threadId: String,
+        userCreatedAt: Long
+    ): Boolean {
+        if (!localLlmEngine.isAvailable()) return false
+        val allTasks = taskRepository.getAll()
+        if (allTasks.isEmpty()) return false
+        // Keyword extraction for the candidate prefilter: drop stopwords.
+        val keyword = question.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length > 2 && it !in BULK_STOPWORDS }
+            .joinToString(" ")
+        val candidates = TaskSelectorEvaluator.prefilter(allTasks, keyword, 40)
+        val candidateText = TaskSelectorEvaluator.renderCandidates(candidates)
+        val allowCreate = Regex("\\b(add|create|new task|crear|agregar|añadir)\\b").containsMatchIn(question.lowercase())
+        val planResult = localLlmEngine.answerTaskPlan(question, candidateText, allowCreate).getOrElse {
+            postBulkReply(question, threadId, userCreatedAt, it.message ?: "The local model could not plan this.")
+            return true
+        }
+        when (val parsed = BulkTaskPlanParser.parse(planResult)) {
+            is PlanResult.Invalid -> {
+                postBulkReply(question, threadId, userCreatedAt, parsed.reason)
+                return true
+            }
+            is PlanResult.Valid -> {
+                val nowMillis = System.currentTimeMillis()
+                val zone = TimeZone.getDefault().id
+                val previewed = BulkTaskExecutor.preview(parsed.plan, allTasks, candidates, nowMillis, zone)
+                if (previewed.isFailure) {
+                    postBulkReply(question, threadId, userCreatedAt,
+                        previewed.exceptionOrNull()?.message ?: "Could not resolve the tasks. Nothing was changed.")
+                    return true
+                }
+                val plan = previewed.getOrThrow()
+                // List-only plans: answer immediately from the DB, no card needed.
+                if (plan.ops.isNotEmpty() && plan.ops.all { it.verb == "list" }) {
+                    val ids = plan.ops.flatMap { it.targetIds }.toSet()
+                    val targets = allTasks.filter { it.id in ids }.sortedBy { it.id }
+                    postBulkReply(question, threadId, userCreatedAt,
+                        BulkTaskExecutor.listAnswer(targets).ifBlank { "No matching tasks." })
+                    return true
+                }
+                proposeBulkPreview(question, threadId, userCreatedAt, plan)
+                return true
+            }
+        }
+    }
+
+    private suspend fun postBulkReply(
+        question: String,
+        threadId: String,
+        userCreatedAt: Long,
+        reply: String
+    ) {
+        val now = System.currentTimeMillis()
+        val assistantMessage = AssistantMessage(
+            id = "local-assistant-$now",
+            role = "assistant",
+            text = reply,
+            createdAt = now
+        )
+        _state.value = _state.value.copy(
+            messages = stripIntroMessages(_state.value.messages) + assistantMessage,
+            running = false,
+            runningLabel = ""
+        )
+        chatRepository.saveMessage(
+            threadId = threadId,
+            role = "assistant",
+            text = reply,
+            createdAt = now
+        )
+    }
+
+    private suspend fun proposeBulkPreview(
+        question: String,
+        threadId: String,
+        userCreatedAt: Long,
+        plan: BulkTaskExecutor.ResolvedPlan
+    ) {
+        val now = System.currentTimeMillis()
+        val summary = plan.ops.joinToString("; ") { it.summary }
+        val planJson = assistantJson.encodeToString(
+            BulkTaskExecutor.ResolvedPlan.serializer(),
+            plan
+        )
+        val action = AssistantActionUi(
+            type = "bulk_preview",
+            title = summary.ifBlank { "Bulk task update" },
+            details = plan.reply.ifBlank { summary },
+            scheduledForIso = "",
+            scheduledForMillis = null,
+            scheduledForLabel = "",
+            confirmationLabel = "Apply ${plan.totalAffected} change(s)",
+            fallbackNote = planJson,
+            status = AssistantActionStatus.PROPOSED
+        )
+        val assistantMessage = AssistantMessage(
+            id = "local-assistant-$now",
+            role = "assistant",
+            text = plan.reply.ifBlank { "Here is what I would change:" },
+            createdAt = now,
+            actions = listOf(action.copy(id = "bulk-$now"))
+        )
+        _state.value = _state.value.copy(
+            messages = stripIntroMessages(_state.value.messages) + assistantMessage,
+            running = false,
+            runningLabel = ""
+        )
+        chatRepository.saveMessage(
+            threadId = threadId,
+            role = "assistant",
+            text = assistantMessage.text,
+            createdAt = now,
+            actionsJson = serializeActions(listOf(action.copy(id = "bulk-$now")))
+        )
+    }
+
     private fun isLocalModelFailure(reply: String): Boolean =
         reply.startsWith("Local model failed") ||
             reply.startsWith("Local model is not installed") ||
@@ -994,6 +1172,41 @@ class AssistantViewModel @Inject constructor(
         if (action.status != AssistantActionStatus.PROPOSED) return
         updateAction(messageId, actionId) { it.copy(status = AssistantActionStatus.APPLYING, feedback = "") }
         viewModelScope.launch {
+            // Round-4 Part 2: bulk_preview — apply the resolved plan, re-sync
+            // alarms per affected id, persist the undo snapshot in feedback.
+            if (action.type == "bulk_preview") {
+                val bulkUpdated = runCatching {
+                    val plan = assistantJson.decodeFromString(
+                        BulkTaskExecutor.ResolvedPlan.serializer(),
+                        action.fallbackNote
+                    )
+                    val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+                    val applier = BulkTaskApplier(taskRepository, db.taskDao(), itemRepository)
+                    val allTasks = taskRepository.getAll()
+                    val snapshot = applier.apply(plan, allTasks).getOrElse { error ->
+                        error("Bulk apply failed: ${error.message ?: "unknown error"}")
+                    }
+                    // One scheduling owner: re-sync alarms for every affected id.
+                    val affectedIds = (plan.ops.flatMap { it.targetIds } + snapshot.createdIds).distinct()
+                    for (id in affectedIds) {
+                        AlarmScheduler.sync(appContext, id)
+                    }
+                    val snapshotJson = BulkTaskApplier.snapshotToJson(snapshot)
+                    action.copy(
+                        status = AssistantActionStatus.CONFIRMED,
+                        feedback = "Applied ${plan.totalAffected} change(s). You can undo this.",
+                        fallbackNote = snapshotJson
+                    )
+                }.getOrElse { error ->
+                    action.copy(
+                        status = AssistantActionStatus.FAILED,
+                        feedback = error.message ?: "Could not apply the bulk change."
+                    )
+                }
+                updateAction(messageId, actionId) { bulkUpdated }
+                persistMessageState(messageId)
+                return@launch
+            }
             val updated = runCatching {
                 val itemId = UUID.randomUUID().toString()
                 val now = System.currentTimeMillis()
@@ -1076,6 +1289,51 @@ class AssistantViewModel @Inject constructor(
             }
         }
         viewModelScope.launch { persistMessageState(messageId) }
+    }
+
+    /**
+     * Round-4 Part 2: undo a CONFIRMED bulk_preview action. Restores the
+     * persisted [BulkTaskApplier.UndoSnapshot] field-for-field (survives app
+     * restarts because the snapshot rides in the persisted action payload),
+     * then re-syncs alarms for every affected id.
+     */
+    fun undoBulkAction(messageId: String, actionId: String) {
+        val action = _state.value.messages
+            .firstOrNull { it.id == messageId }
+            ?.actions
+            ?.firstOrNull { it.id == actionId }
+            ?: return
+        if (action.type != "bulk_preview" || action.status != AssistantActionStatus.CONFIRMED) return
+        val snapshot = BulkTaskApplier.snapshotFromJson(action.fallbackNote)
+        if (snapshot == null) {
+            updateAction(messageId, actionId) {
+                it.copy(status = AssistantActionStatus.FAILED, feedback = "Undo data is missing or corrupt.")
+            }
+            return
+        }
+        updateAction(messageId, actionId) { it.copy(status = AssistantActionStatus.APPLYING, feedback = "") }
+        viewModelScope.launch {
+            val undone = runCatching {
+                val db = com.charles.pocketassistant.di.AppModule.instance(appContext)
+                val applier = BulkTaskApplier(taskRepository, db.taskDao(), itemRepository)
+                val affectedIds = applier.undo(snapshot)
+                for (id in affectedIds) {
+                    AlarmScheduler.sync(appContext, id)
+                }
+                action.copy(
+                    status = AssistantActionStatus.DISMISSED,
+                    feedback = "Undid ${snapshot.description}.",
+                    fallbackNote = ""
+                )
+            }.getOrElse { error ->
+                action.copy(
+                    status = AssistantActionStatus.FAILED,
+                    feedback = error.message ?: "Could not undo the bulk change."
+                )
+            }
+            updateAction(messageId, actionId) { undone }
+            persistMessageState(messageId)
+        }
     }
 
     // Context building is now handled by DirectAnswerEngine.buildStructuredContext()

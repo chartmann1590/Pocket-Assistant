@@ -14,4 +14,14 @@
     <!-- Round-4 onboarding skip -->
     <string name="onboarding_skip_ai">Skip for now — set up AI later</string>
     <string name="onboarding_skip_ai_hint">You can set up AI later in Settings. You can import tasks and use alarms without any model.</string>
+
+    <!-- Round-4 bulk task ops -->
+    <string name="bulk_preview_header">Proposed bulk change</string>
+    <string name="bulk_apply_prefix">Apply</string>
+    <string name="bulk_apply_suffix">change(s)</string>
+    <string name="bulk_applying">Applying…</string>
+    <string name="bulk_applied">Applied</string>
+    <string name="bulk_undo">Undo</string>
+    <string name="bulk_undoing">Undoing…</string>
+    <string name="bulk_undone">Undone</string>
 </resources>

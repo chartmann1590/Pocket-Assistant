@@ -89,3 +89,64 @@ English only. Text-only (no images). Verify before claiming done.
 - Full suite: 185 tests / 18 classes, 0 failures, 0 errors, 0 skipped.
 - Fixes: matchesDueWindow nowMillis bug, ReschedulePlanner seconds + moveTo time-of-day preservation, seedDb feb29Policy default, BulkTaskExecutor.ResolvedPlan.nowMillis, BulkTaskApplier.applyComplete deterministic recurring-complete path, RecurrenceEngine.parseLocal date-only string support.
 - Next: Part 2 wiring (AssistantViewModel.send() route through engine, preview/confirm/undo UI, prompt few-shot EN+ES, resource strings).
+### 2026-12-20 — Part 2 wiring started (post-restart resume)
+- Re-verified all Part 2 APIs from source (not memory): BulkTaskExecutor.preview/listAnswer/ResolvedPlan, BulkTaskApplier.apply/undo/UndoSnapshot.toJson, TaskSelectorEvaluator.prefilter/renderCandidates/resolveIndices/resolve, BulkTaskPlanParser.parse/PlanResult, PromptFactory.taskPlan(question, candidates, allowCreateHint), LocalLlmEngine.answerQuestionStructured+runPrompt+cleanModelOutput, TaskRepository.getAll/addTask/setDone, TaskDao.getById/getAll/updateMessagePayload path, AlarmScheduler.sync(context, taskId), StoredAssistantAction fields (type/title/details/scheduledForIso/confirmationLabel/fallbackNote/status/feedback), AssistantActionStatus enum (PROPOSED/APPLYING/CONFIRMED/DISMISSED/FAILED), AssistantActionCard gating (PROPOSED/FAILED confirmable), strings.xml only has app_name+alarm+onboarding strings (assistant card text is hardcoded in AssistantScreen.kt).
+- Design decided: bulk intent gate regex (EN+ES verbs + group cues) in send() BEFORE router path; LocalLlmEngine.answerTaskPlan (reuses runPrompt+cleanModelOutput); plan->preview->PROPOSED bulk_preview card (never auto-executes); confirm branch in confirmAssistantAction applies via BulkTaskApplier + AlarmScheduler.sync per affected id; undo via new bulk_undo action type with snapshot JSON in fallbackNote; list-only plans answered from DB immediately (no card); parse/preview failures -> honest reply, zero changes; Ollama stays OFF bulk path (documented in DONE).
+- Next: write LocalLlmEngine.answerTaskPlan, ViewModels wiring, UI strings+card branches, strings, then full green build + single push.
+### 2026-12-20 15:15 — Part 2 wired, full gate green, DONE
+- Full gate after wiring: `./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest` BUILD SUCCESSFUL (1m37s).
+- XML counts: tests 185 / failures 0 / errors 0 / skipped 0 (app/build/test-results/testDebugUnitTest/TEST-*.xml).
+- Lint: 0 errors, 93 warnings, 4 informational (lint-results-debug.xml).
+
+## DONE FACTS (what the code does)
+
+### Plan format (BulkTaskPlanParser.parse)
+- Model returns JSON: {"reply": str, "ops": [{verb, title, notes, notesMode, dueAt, recurrence, targets:[{selector, text, recurrence, indices}], shiftDays, shiftWeeks}]}.
+- Verbs: list/create/edit/reschedule/complete/delete. Parser rejects unknown verbs, unknown fields in selector, out-of-range indices, empty selector, >20 ops, >40 indices per op, shiftDays ±3660 (non-zero), shiftWeeks ±520 (non-zero), reschedule dueAt XOR shift (both or neither invalid), list ops carrying change fields.
+- ISO dates accepted: yyyy-MM-dd (defaults 09:00), yyyy-MM-ddTHH:mm, yyyy-MM-ddTHH:mm:ss.
+- JSON `{"selector":"annual"}` is INVALID — annual filtering uses the selector's `recurrence` field; text search uses `text`. Valid selectors: open/done/overdue/today/this_week/no_date/date/window (yyyy-MM-dd..yyyy-MM-dd). Empty selector matches nothing → whole plan rejected.
+- Parse/validation failures change NOTHING: honest reply, zero DB writes (all-or-nothing; one bad op rejects the whole plan).
+
+### Selector semantics (TaskSelectorEvaluator)
+- resolve(selector, tasks, nowMillis, defaultZone): pure, sorted by id. Due windows computed in the TASK's own zone (dueAtLocal). overdue = due < now; today/this_week use day boundaries in task zone; no_date = dueAt null/blank; explicit date and window inclusive.
+- prefilter(tasks, keyword, cap=40): open tasks only, token hits on normalized (NFD accent-stripped) title/details, hits-desc then id, capped at 40. Rendered as T1..Tn ("T1 | title | due <date|no date> | recurrence <name|none>"). Model may only pick indices from that list; unoffered index = parse failure.
+- resolveIndices: strict T[1-9][0-9]* regex; out-of-range = failure.
+
+### Recurring-reschedule semantics (ReschedulePlanner)
+- moveTo(dueAt): explicit time wins; when input has no time (date-only), the task's existing time-of-day is preserved (no 09:00 default overwrite).
+- shift: wall-clock plusDays/plusWeeks — time-of-day and recurrenceAnchor never touched/eroded (round-1 bug class).
+
+### Apply/undo scope (BulkTaskApplier)
+- apply(plan, allTasks): Result<UndoSnapshot>. complete → TaskRepository.setDone (recurring advance, same path UI uses). edit → title/notes (replace|append)/recurrence. reschedule → ReschedulePlanner. delete → deleteById. create → ItemRepository.insert + TaskRepository.addTask (type "assistant", recurrence ANNUAL/NONE, timeZone null, feb29Policy "FEB_28", anchor from op.dueAt when recurring).
+- Zero-match mutation aborts the whole plan (preview-level); verb "list" may match zero.
+- UndoSnapshot: full prior TaskEntity rows (restoreRows) + createdIds + description. Restores field-for-field via taskDao.upsert; created rows deleted. Companion snapshotToJson/snapshotFromJson for persistence.
+- Alarms: ViewModel re-syncs AlarmScheduler.sync(appContext, id) for every affected id (targetIds + createdIds) after apply AND after undo — single scheduling owner, no direct DAO writes that skip invariants.
+- Undo survives restarts: snapshot JSON rides in the persisted action's fallbackNote (PROPOSED carries the ResolvedPlan JSON; CONFIRMED carries the UndoSnapshot JSON; serializeActions/mapPersistedMessage round-trip it unchanged).
+
+### Wired backends
+- LocalLlmEngine ONLY (answerTaskPlan → runPrompt → cleanModelOutput → parser). Ollama/Nano stay OFF the bulk path: OllamaRepositoryImpl has no plan-format call and adding one was not cheap — ordinary Q&A still routes through it unchanged.
+- Bulk gate: isBulkTaskIntent (EN+ES verb list + group cue regex) intercepts in send() right after saving the user message, BEFORE RAG retrieval. Falls through to the normal path only when the engine is unavailable or the DB has zero tasks; once the engine was used, any failure is an honest reply (never falls through).
+- Ordinary Q&A untouched: non-bulk questions never reach the engine.
+
+### List answers
+- List-only plans answered immediately from the DB (BulkTaskExecutor.listAnswer renders real titles); no card, model only shaped the selector.
+
+### Prompt size (PromptFactory.taskPlan)
+- Template + TASK_PLAN_SCHEMA measured with representative content: 4325 chars with the create hint, 4199 chars without (~1080 tokens at ~4 chars/token). Includes 6 few-shot examples covering all six verbs, EN+ES. Fits the smallest local tier with the 6000-char context budget.
+
+### Device script for Sakura (exact)
+1. Install the APK (assembleDebug output), open Assistant. No model installed → bulk gate falls through to normal Q&A; install a local model via onboarding/settings first.
+2. With a model installed, per verb (EN then ES):
+   - list: "list all overdue tasks" / "lista todas las tareas vencidas" → expect an immediate list rendered from the DB (no card).
+   - complete: "mark all overdue tasks done" / "marca todas las tareas vencidas como hechas" → expect PROPOSED bulk_preview card ("Apply N change(s)"); confirm → CONFIRMED + Undo button; tasks done, recurring ones advanced.
+   - reschedule: "shift all annual events back 1 week" / "corre todos los eventos anuales una semana más tarde" → preview shows before→after; confirm; times-of-day and anchors preserved.
+   - edit: "add a note to my tax tasks: filed electronically" / "añade una nota a mis tareas de impuestos: presentadas electrónicamente" → confirm; notes appended.
+   - create: "create two tasks: renew passport on 2027-02-01 and book hotel for Madrid trip" → one card creating 2 tasks; confirm.
+   - delete: "delete the old gym tasks" → preview; confirm.
+3. Undo: tap Undo on a CONFIRMED card → tasks restored field-for-field, alarms re-armed; card shows "Undid <description>."
+4. Preview/confirm/undo all require taps — nothing auto-executes.
+5. Log tags to watch (real Log calls): LocalLlmEngine TAG logs "Bulk plan prompt length=" and "Bulk plan raw output ("; AlarmScheduler.sync logs per id.
+
+### Where I stopped
+- Round 4 complete on laura/offline-ai-tasks. NOT started: Spanish UI (round 5), billing, Ollama bulk path.
+- Not pushed until after this commit; push exactly once at the end.

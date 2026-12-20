@@ -47,6 +47,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
+import com.charles.pocketassistant.R
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -176,7 +178,8 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                         message = message,
                         onOpenReference = { nav.navigate("detail/${it.itemId}") },
                         onConfirmAction = { vm.confirmAssistantAction(message.id, it.id) },
-                        onDismissAction = { vm.dismissAssistantAction(message.id, it.id) }
+                        onDismissAction = { vm.dismissAssistantAction(message.id, it.id) },
+                        onUndoAction = { vm.undoBulkAction(message.id, it.id) }
                     )
                 }
                 if (state.running) {
@@ -284,7 +287,8 @@ private fun MessageBubble(
     message: AssistantMessage,
     onOpenReference: (AssistantReferenceUi) -> Unit,
     onConfirmAction: (AssistantActionUi) -> Unit,
-    onDismissAction: (AssistantActionUi) -> Unit
+    onDismissAction: (AssistantActionUi) -> Unit,
+    onUndoAction: (AssistantActionUi) -> Unit
 ) {
     val isUser = message.role == "user"
     val bubbleShape = if (isUser) {
@@ -328,7 +332,8 @@ private fun MessageBubble(
                                 AssistantActionCard(
                                     action = action,
                                     onConfirm = { onConfirmAction(action) },
-                                    onDismiss = { onDismissAction(action) }
+                                    onDismiss = { onDismissAction(action) },
+                                    onUndo = { onUndoAction(action) }
                                 )
                             }
                         }
@@ -468,8 +473,10 @@ private fun DateDivider(timestamp: Long) {
 private fun AssistantActionCard(
     action: AssistantActionUi,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onUndo: () -> Unit
 ) {
+    val isBulk = action.type == "bulk_preview"
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
         shape = RoundedCornerShape(12.dp)
@@ -484,12 +491,19 @@ private fun AssistantActionCard(
                         .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (action.type == "create_reminder") MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.primary
+                            when {
+                                isBulk -> MaterialTheme.colorScheme.secondary
+                                action.type == "create_reminder" -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                         )
                 )
                 Text(
-                    if (action.type == "create_reminder") "Proposed reminder" else "Proposed task",
+                    when {
+                        isBulk -> stringResource(R.string.bulk_preview_header)
+                        action.type == "create_reminder" -> "Proposed reminder"
+                        else -> "Proposed task"
+                    },
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelLarge
                 )
@@ -501,7 +515,7 @@ private fun AssistantActionCard(
             if (action.scheduledForLabel.isNotBlank()) {
                 Text("When: ${action.scheduledForLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
-            if (action.fallbackNote.isNotBlank()) {
+            if (!isBulk && action.fallbackNote.isNotBlank()) {
                 Text(action.fallbackNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (action.feedback.isNotBlank()) {
@@ -516,8 +530,10 @@ private fun AssistantActionCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val canConfirm = when (action.status) {
-                    AssistantActionStatus.PROPOSED -> action.type != "create_reminder" || action.scheduledForMillis != null
-                    AssistantActionStatus.FAILED -> action.type != "create_reminder" || action.scheduledForMillis != null
+                    AssistantActionStatus.PROPOSED ->
+                        isBulk || action.type != "create_reminder" || action.scheduledForMillis != null
+                    AssistantActionStatus.FAILED ->
+                        isBulk || action.type != "create_reminder" || action.scheduledForMillis != null
                     else -> false
                 }
                 Button(
@@ -526,22 +542,33 @@ private fun AssistantActionCard(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        when (action.status) {
-                            AssistantActionStatus.APPLYING -> "Adding..."
-                            AssistantActionStatus.CONFIRMED -> "Added"
+                        when {
+                            isBulk -> when (action.status) {
+                                AssistantActionStatus.APPLYING -> stringResource(R.string.bulk_applying)
+                                AssistantActionStatus.CONFIRMED -> stringResource(R.string.bulk_applied)
+                                else -> action.confirmationLabel
+                            }
+                            action.status == AssistantActionStatus.APPLYING -> "Adding..."
+                            action.status == AssistantActionStatus.CONFIRMED -> "Added"
                             else -> action.confirmationLabel
                         },
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
-                TextButton(
-                    onClick = onDismiss,
-                    enabled = action.status == AssistantActionStatus.PROPOSED || action.status == AssistantActionStatus.FAILED
-                ) {
-                    Text(
-                        if (action.status == AssistantActionStatus.FAILED) "Dismiss" else "Not now",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                if (isBulk && action.status == AssistantActionStatus.CONFIRMED && action.fallbackNote.isNotBlank()) {
+                    TextButton(onClick = onUndo) {
+                        Text(stringResource(R.string.bulk_undo), style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = action.status == AssistantActionStatus.PROPOSED || action.status == AssistantActionStatus.FAILED
+                    ) {
+                        Text(
+                            if (action.status == AssistantActionStatus.FAILED) "Dismiss" else "Not now",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
         }
