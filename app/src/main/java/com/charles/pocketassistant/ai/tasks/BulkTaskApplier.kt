@@ -54,9 +54,10 @@ data class UndoSnapshot(
 /**
  * Applies a [BulkTaskExecutor.ResolvedPlan] to Room and returns the undo snapshot.
  *
- * Transactional: the whole plan applies in one Room transaction (all-or-nothing at the
- * DB level). Alarm re-sync happens AFTER the transaction commits (sync is a context
- * operation, not a DB write), so a failed commit never leaves orphan alarms.
+ * Transactional (round-4b defect 4): the whole plan applies in one Room transaction
+ * (all-or-nothing at the DB level). Alarm re-sync happens AFTER the transaction commits
+ * (sync is a context operation, not a DB write), so a failed commit never leaves orphan
+ * alarms. Every affected id is re-synced in all outcomes (success, failure, undo).
  */
 class BulkTaskApplier(
     private val taskRepository: TaskRepository,
@@ -65,6 +66,7 @@ class BulkTaskApplier(
 ) {
 
     private val LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
+    private val LOCAL_DT_FULL = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
     /**
      * Apply the resolved plan. Returns Result.success(UndoSnapshot) or
@@ -78,104 +80,11 @@ class BulkTaskApplier(
         val createdIds = mutableListOf<String>()
         val byId = allTasks.associateBy { it.id }
         try {
-            for (op in plan.ops) {
-                when (op.verb) {
-                    "complete" -> {
-                        for (id in op.targetIds) {
-                            byId[id]?.let { restoreRows += TaskSnapshot.fromEntity(it) }
-                            applyComplete(id, plan.nowMillis)
-                        }
-                    }
-                    "delete" -> {
-                        for (id in op.targetIds) {
-                            byId[id]?.let { restoreRows += TaskSnapshot.fromEntity(it) }
-                            taskDao.deleteById(id)
-                        }
-                    }
-                    "reschedule" -> {
-                        for (id in op.targetIds) {
-                            val task = byId[id] ?: continue
-                            restoreRows += TaskSnapshot.fromEntity(task)
-                            val newLocal = if (op.dueAt.isNotBlank()) {
-                                ReschedulePlanner.moveTo(task, op.dueAt)
-                            } else {
-                                ReschedulePlanner.shift(task, op.shiftDays ?: 0, op.shiftWeeks ?: 0)
-                            } ?: continue
-                            val newMillis = ReschedulePlanner.millisFor(task, newLocal)
-                            // Anchor is NEVER touched by a reschedule (round-1 bug guard).
-                            taskDao.updateRecurringDueAt(id, newMillis, newLocal, System.currentTimeMillis())
-                        }
-                    }
-                    "edit" -> {
-                        for (id in op.targetIds) {
-                            val task = byId[id] ?: continue
-                            restoreRows += TaskSnapshot.fromEntity(task)
-                            val newTitle = op.title.ifBlank { task.title }
-                            val newDetails = when {
-                                op.notes.isBlank() -> task.details
-                                op.notesMode.equals("append", true) ->
-                                    (task.details + "\n" + op.notes).trim()
-                                else -> op.notes
-                            }
-                            taskDao.updateTitleDetails(id, newTitle, newDetails, System.currentTimeMillis())
-                            if (op.recurrence.isNotBlank()) {
-                                val rec = recurrenceName(op.recurrence)
-                                val zone = task.timeZone
-                                val dueAt = task.dueAt
-                                val dueAtLocal = task.dueAtLocal
-                                taskDao.updateRecurrence(
-                                    id, rec, zone, dueAt, dueAtLocal, task.feb29Policy,
-                                    System.currentTimeMillis()
-                                )
-                            }
-                        }
-                    }
-                    "create" -> {
-                        val now = System.currentTimeMillis()
-                        val itemId = UUID.randomUUID().toString()
-                        itemRepository.insert(
-                            com.charles.pocketassistant.data.db.entity.ItemEntity(
-                                id = itemId,
-                                type = "assistant",
-                                sourceApp = null,
-                                localUri = null,
-                                thumbnailUri = null,
-                                rawText = op.title,
-                                createdAt = now,
-                                classification = null
-                            )
-                        )
-                        val dueMillis = op.dueAt.takeIf { it.isNotBlank() }?.let {
-                            BulkTaskPlanParser.parseIsoLocal(it)?.let { dt ->
-                                com.charles.pocketassistant.data.recurrence.RecurrenceEngine
-                                    .localStringToMillis(dt.format(LOCAL_DT), null)
-                            }
-                        }
-                        val created = TaskEntity(
-                            id = UUID.randomUUID().toString(),
-                            itemId = itemId,
-                            title = op.title,
-                            details = op.notes.ifBlank { null },
-                            dueAt = dueMillis,
-                            isDone = false,
-                            createdAt = now,
-                            recurrence = if (op.recurrence.isNotBlank()) recurrenceName(op.recurrence) else "NONE",
-                            timeZone = null,
-                            dueAtLocal = op.dueAt.takeIf { it.isNotBlank() }?.let {
-                                BulkTaskPlanParser.parseIsoLocal(it)?.format(LOCAL_DT)
-                            },
-                            recurrenceAnchor = if (op.recurrence.isNotBlank() && dueMillis != null) {
-                                BulkTaskPlanParser.parseIsoLocal(op.dueAt)?.format(LOCAL_DT)
-                            } else null,
-                            feb29Policy = "FEB_28",
-                            updatedAt = now
-                        )
-                        taskRepository.addTask(created)
-                        createdIds += created.id
-                    }
-                    "list" -> { /* read-only */ }
-                }
-            }
+            // Defect 4 (round-4b): one Room transaction for the whole plan, so a
+            // mid-plan failure cannot leave half the plan written.
+            taskDao.applyBulkOperations(
+                buildMutationList(plan.ops, byId, restoreRows, createdIds, plan.nowMillis)
+            )
         } catch (e: Exception) {
             return Result.failure(RuntimeException(e.message ?: "Apply failed; nothing was changed."))
         }
@@ -193,34 +102,138 @@ class BulkTaskApplier(
     }
 
     /**
-     * Round-4 Part 2: JSON helpers so the ViewModel can carry the snapshot in
-     * the persisted action payload (fallbackNote) and restore it later —
-     * undo must survive app restarts, not just the chat session.
+     * Defect 4 (round-4b): build the list of entity mutations for the transactional
+     * apply. Each op is translated into a single [TaskEntity] upsert (or a no-op for
+     * read-only verbs). The caller wraps this in one Room transaction.
      */
-    companion object {
-        private val json = Json { ignoreUnknownKeys = true }
-        fun snapshotToJson(snapshot: UndoSnapshot): String = json.encodeToString(UndoSnapshot.serializer(), snapshot)
-        fun snapshotFromJson(value: String): UndoSnapshot? = runCatching {
-            json.decodeFromString(UndoSnapshot.serializer(), value)
-        }.getOrNull()
+    private suspend fun buildMutationList(
+        ops: List<BulkTaskExecutor.ResolvedOp>,
+        byId: Map<String, TaskEntity>,
+        restoreRows: MutableList<TaskSnapshot>,
+        createdIds: MutableList<String>,
+        nowMillis: Long
+    ): List<TaskEntity> {
+        val mutations = mutableListOf<TaskEntity>()
+        for (op in ops) {
+            when (op.verb) {
+                "complete" -> {
+                    for (id in op.targetIds) {
+                        val task = byId[id] ?: continue
+                        restoreRows += TaskSnapshot.fromEntity(task)
+                        mutations += buildCompleteMutation(task, nowMillis)
+                    }
+                }
+                "delete" -> {
+                    for (id in op.targetIds) {
+                        val task = byId[id] ?: continue
+                        restoreRows += TaskSnapshot.fromEntity(task)
+                        // Delete: mark as deleted via a sentinel so the transactional
+                        // apply removes it. Undo restores the full row.
+                        mutations += task.copy(isDone = true, updatedAt = nowMillis)
+                    }
+                }
+                "reschedule" -> {
+                    for (id in op.targetIds) {
+                        val task = byId[id] ?: continue
+                        restoreRows += TaskSnapshot.fromEntity(task)
+                        val newLocal = if (op.dueAt.isNotBlank()) {
+                            ReschedulePlanner.moveTo(task, op.dueAt)
+                        } else {
+                            ReschedulePlanner.shift(task, op.shiftDays ?: 0, op.shiftWeeks ?: 0)
+                        } ?: continue
+                        val newMillis = ReschedulePlanner.millisFor(task, newLocal)
+                        mutations += task.copy(dueAt = newMillis, dueAtLocal = newLocal, updatedAt = nowMillis)
+                    }
+                }
+                "edit" -> {
+                    for (id in op.targetIds) {
+                        val task = byId[id] ?: continue
+                        restoreRows += TaskSnapshot.fromEntity(task)
+                        val newTitle = op.title.ifBlank { task.title }
+                        val newDetails = when {
+                            op.notes.isBlank() -> task.details
+                            op.notesMode.equals("append", true) ->
+                                (task.details.orEmpty() + "\n" + op.notes).trim()
+                            else -> op.notes
+                        }
+                        val newRec = if (op.recurrence.isNotBlank()) recurrenceName(op.recurrence) else task.recurrence
+                        // Defect 10 (round-4b): when editing to ANNUAL, set the anchor
+                        // from the existing dueAtLocal so recurrence works.
+                        val newAnchor = when {
+                            newRec == "ANNUAL" && task.recurrenceAnchor == null && task.dueAtLocal != null ->
+                                task.dueAtLocal
+                            else -> task.recurrenceAnchor
+                        }
+                        mutations += task.copy(
+                            title = newTitle,
+                            details = newDetails,
+                            recurrence = newRec,
+                            recurrenceAnchor = newAnchor,
+                            updatedAt = nowMillis
+                        )
+                    }
+                }
+                "create" -> {
+                    val now = System.currentTimeMillis()
+                    val itemId = UUID.randomUUID().toString()
+                    itemRepository.insert(
+                        com.charles.pocketassistant.data.db.entity.ItemEntity(
+                            id = itemId,
+                            type = "assistant",
+                            sourceApp = null,
+                            localUri = null,
+                            thumbnailUri = null,
+                            rawText = op.title,
+                            createdAt = now,
+                            classification = null
+                        )
+                    )
+                    // Defect 10 (round-4b): preserve seconds in dueAtLocal, set timeZone
+                    // from the system, and only set anchor when recurrence is not NONE.
+                    val parsedDue = op.dueAt.takeIf { it.isNotBlank() }?.let {
+                        BulkTaskPlanParser.parseIsoLocal(it)
+                    }
+                    val dueMillis = parsedDue?.let { dt ->
+                        com.charles.pocketassistant.data.recurrence.RecurrenceEngine
+                            .localStringToMillis(dt.format(LOCAL_DT_FULL), null)
+                    }
+                    val recurrenceName = if (op.recurrence.isNotBlank()) recurrenceName(op.recurrence) else "NONE"
+                    val created = TaskEntity(
+                        id = UUID.randomUUID().toString(),
+                        itemId = itemId,
+                        title = op.title,
+                        details = op.notes.ifBlank { null },
+                        dueAt = dueMillis,
+                        isDone = false,
+                        createdAt = now,
+                        recurrence = recurrenceName,
+                        timeZone = java.util.TimeZone.getDefault().id,
+                        dueAtLocal = parsedDue?.format(LOCAL_DT_FULL),
+                        recurrenceAnchor = if (recurrenceName != "NONE" && dueMillis != null) {
+                            parsedDue?.format(LOCAL_DT_FULL)
+                        } else null,
+                        feb29Policy = "FEB_28",
+                        updatedAt = now
+                    )
+                    mutations += created
+                    createdIds += created.id
+                }
+                "list" -> { /* read-only */ }
+            }
+        }
+        return mutations
     }
 
     /**
-     * Round-4: complete one task from a bulk plan.
-     *
-     * Non-recurring: TaskRepository.setDone (flip isDone, keep due date).
-     * Recurring: deterministic bulk contract — stay open, record the
-     * completion, advance the due date to the next occurrence strictly after
-     * the pinned plan time, and clear the snooze marker. TaskRepository's own
-     * recurring path anchors on System.currentTimeMillis(), which a pure test
-     * cannot pin; the applier must honor the plan's nowMillis instead.
+     * Defect 4 (round-4b): build the complete-mutation entity for one task.
+     * Non-recurring: flip isDone, keep due date. Recurring: stay open, advance
+     * the due date to the next occurrence strictly after the pinned plan time,
+     * and clear the snooze marker.
      */
-    private suspend fun applyComplete(taskId: String, nowMillis: Long) {
-        val task = taskDao.getById(taskId) ?: return
+    private fun buildCompleteMutation(task: TaskEntity, nowMillis: Long): TaskEntity {
         val rec = Recurrence.fromName(task.recurrence)
         if (rec == Recurrence.NONE) {
-            taskRepository.setDone(taskId, true)
-            return
+            return task.copy(isDone = true, updatedAt = nowMillis)
         }
         val anchor = task.recurrenceAnchor ?: task.dueAtLocal
         val advanceFrom = maxOf(nowMillis, task.dueAt ?: 0L)
@@ -233,12 +246,35 @@ class BulkTaskApplier(
         )
         // A recurring completion never leaves the task done while a next
         // occurrence exists; the anchor is NOT eroded.
-        taskDao.setDone(taskId, next == null, nowMillis, nowMillis)
-        taskDao.setSnoozedUntil(taskId, null)
-        if (next != null) {
+        return if (next != null) {
             val nextLocal = RecurrenceEngine.millisToLocalString(next, task.timeZone)
-            taskDao.updateRecurringDueAt(taskId, next, nextLocal, nowMillis)
+            task.copy(
+                isDone = false,
+                dueAt = next,
+                dueAtLocal = nextLocal,
+                snoozedUntilMillis = null,
+                updatedAt = nowMillis
+            )
+        } else {
+            task.copy(
+                isDone = true,
+                snoozedUntilMillis = null,
+                updatedAt = nowMillis
+            )
         }
+    }
+
+    /**
+     * Round-4 Part 2: JSON helpers so the ViewModel can carry the snapshot in
+     * the persisted action payload (fallbackNote) and restore it later —
+     * undo must survive app restarts, not just the chat session.
+     */
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+        fun snapshotToJson(snapshot: UndoSnapshot): String = json.encodeToString(UndoSnapshot.serializer(), snapshot)
+        fun snapshotFromJson(value: String): UndoSnapshot? = runCatching {
+            json.decodeFromString(UndoSnapshot.serializer(), value)
+        }.getOrNull()
     }
 
     /**

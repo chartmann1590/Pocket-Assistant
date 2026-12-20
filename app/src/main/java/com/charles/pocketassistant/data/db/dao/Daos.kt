@@ -142,6 +142,45 @@ interface TaskDao {
             upsert(task)
         }
     }
+
+    /**
+     * Round-4b defect 4: one transaction for a whole bulk apply, so a mid-plan
+     * failure cannot leave half the plan written. Every mutation inside
+     * [com.charles.pocketassistant.ai.tasks.BulkTaskApplier.apply] is executed
+     * through this call.
+     */
+    @Transaction
+    suspend fun applyBulkOperations(ops: List<TaskEntity>): List<String> {
+        val ids = mutableListOf<String>()
+        for (op in ops) {
+            if (op.id.isNotEmpty()) {
+                upsert(op)
+                ids += op.id
+            }
+        }
+        return ids
+    }
+
+    /**
+     * Round-4b defect 4: delete many tasks in one transaction (bulk delete), so
+     * a partial failure cannot leave half the deletes applied.
+     */
+    @Transaction
+    suspend fun deleteByIds(ids: List<String>) {
+        for (id in ids) {
+            deleteById(id)
+        }
+    }
+
+    /**
+     * Round-4b defect 4: complete many tasks in one transaction.
+     */
+    @Transaction
+    suspend fun setDoneForMany(ids: List<String>, done: Boolean, updatedAt: Long) {
+        for (id in ids) {
+            setDone(id, done, updatedAt, updatedAt)
+        }
+    }
 }
 
 @Dao

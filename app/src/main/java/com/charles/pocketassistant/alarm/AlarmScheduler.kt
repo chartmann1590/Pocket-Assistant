@@ -123,8 +123,10 @@ object AlarmScheduler {
             return
         }
         val fireAt = nextAlarmTime(task, System.currentTimeMillis())
-        if (fireAt == null) {
-            Log.d(TAG, "Task ${task.id} has no future alarm time (no due or past one-off); no alarm")
+        if (fireAt == null || fireAt <= System.currentTimeMillis()) {
+            // No future occurrence: cancel any stale alarm instead of leaving it pending.
+            Log.d(TAG, "Task ${task.id} has no future alarm time (no due or past one-off); cancelling stale alarm")
+            cancel(context, task.id)
             return
         }
         setAlarm(context, task, fireAt)
@@ -251,17 +253,22 @@ object AlarmScheduler {
             val tasks = db.taskDao().getAllOpenWithDue()
             val now = System.currentTimeMillis()
             var scheduled = 0
+            var cancelled = 0
             for (task in tasks) {
                 val fireAt = nextAlarmTime(task, now)
-                if (fireAt != null) {
+                if (fireAt != null && fireAt > now) {
                     setAlarm(context, task, fireAt)
                     scheduled++
                     if (task.dueAt != null && fireAt != task.dueAt) {
                         Log.i(TAG, "Task ${task.id} rolled forward; scheduled next at $fireAt")
                     }
+                } else {
+                    // No future occurrence: cancel stale alarm.
+                    cancel(context, task.id)
+                    cancelled++
                 }
             }
-            Log.i(TAG, "rescheduleAll: $scheduled alarm(s) set from ${tasks.size} open task(s)")
+            Log.i(TAG, "rescheduleAll: $scheduled alarm(s) set, $cancelled cancelled, from ${tasks.size} open task(s)")
         }
     }
 
