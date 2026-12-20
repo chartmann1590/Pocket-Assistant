@@ -1,0 +1,433 @@
+package com.charles.pocketassistant.ai.tasks
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.charles.pocketassistant.alarm.AlarmScheduler
+import com.charles.pocketassistant.data.db.PocketAssistantDatabase
+import com.charles.pocketassistant.data.db.entity.TaskEntity
+import com.charles.pocketassistant.data.repository.ItemRepository
+import com.charles.pocketassistant.data.repository.TaskRepository
+import com.charles.pocketassistant.data.recurrence.Recurrence
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Round-4 bulk local-AI task operations — pure engine + apply tests.
+ *
+ * Resolution is ALWAYS against the app's own database (Laura's 222-task seed),
+ * never against hallucinated ids. Every mutation goes through the real
+ * repositories/DAOs, so these tests verify field-for-field state changes and
+ * exact undo restore. No UI, no LLM — the model output is simulated by feeding
+ * recorded sloppy raw strings to [BulkTaskPlanParser.parse].
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class BulkTaskOpsTest {
+
+    // ---- fixture helpers ---------------------------------------------------
+
+    private val ny: ZoneId = ZoneId.of("America/New_York")
+    private val madrid: ZoneId = ZoneId.of("Europe/Madrid")
+
+    /** "2027-06-15T09:00:00" in New York -> epoch millis. */
+    private fun nyMillis(date: String, time: String = "09:00:00"): Long =
+        LocalDateTime.parse("${date}T${time}").atZone(ny).toInstant().toEpochMilli()
+
+    private fun task(
+        id: String,
+        title: String,
+        dueAtLocal: String? = null,
+        timeZone: String? = null,
+        recurrence: Recurrence = Recurrence.NONE,
+        anchor: String? = null,
+        done: Boolean = false,
+        details: String? = null,
+    ) = TaskEntity(
+        id = id,
+        itemId = null,
+        title = title,
+        details = details,
+        dueAt = null,
+        isDone = done,
+        createdAt = 0L,
+        recurrence = recurrence.name,
+        timeZone = timeZone,
+        dueAtLocal = dueAtLocal,
+        recurrenceAnchor = anchor,
+        feb29Policy = "FEB_28",
+        updatedAt = 0L,
+    )
+
+    /** Loads the real 222-task seed into an in-memory DB. */
+    private fun seedDb(context: Context): PocketAssistantDatabase {
+        val db = Room.inMemoryDatabaseBuilder(context, PocketAssistantDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val seedText = javaClass.classLoader!!.getResourceAsStream("tasks-222.json")!!
+            .bufferedReader().use { it.readText() }
+        val arr = JSONObject(seedText).getJSONArray("tasks")
+        val now = System.currentTimeMillis()
+        val rows = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            TaskEntity(
+                id = o.getString("id"),
+                itemId = null,
+                title = o.getString("title"),
+                details = o.optString("details").ifEmpty { null },
+                dueAt = null,
+                isDone = o.optBoolean("isDone", false),
+                createdAt = now,
+                recurrence = o.optString("recurrence", "NONE"),
+                timeZone = o.optString("timeZone").ifEmpty { null },
+                dueAtLocal = o.optString("dueAtLocal").ifEmpty { null },
+                recurrenceAnchor = o.optString("recurrenceAnchor").ifEmpty { null },
+                // Seed stores null for most rows; keep null so RecurrenceEngine's
+                // Feb29Policy.fromName(null) default (FEB_28) applies, exactly like
+                // real app rows. The 4 FEB_28_IN_NON_LEAP rows keep their value.
+                feb29Policy = o.optString("feb29Policy").ifEmpty { "FEB_28" },
+                updatedAt = 0L,
+            )
+        }
+        runBlocking { db.taskDao().insertAll(rows) }
+        return db
+    }
+
+    private fun context(): Context = ApplicationProvider.getApplicationContext()
+
+    private fun applier(db: PocketAssistantDatabase): BulkTaskApplier {
+        val taskRepo = TaskRepository(db.taskDao(), db.reminderDao())
+        val itemRepo = ItemRepository(db.itemDao(), db.taskDao(), db.reminderDao())
+        return BulkTaskApplier(taskRepo, db.taskDao(), itemRepo)
+    }
+
+    private val allTasks = { db: PocketAssistantDatabase -> runBlocking { db.taskDao().getAll() } }
+
+    /** Parse + preview in one step; fails the test if the plan is invalid. */
+    private fun resolveOrThrow(
+        raw: String,
+        db: PocketAssistantDatabase,
+        nowMillis: Long,
+        zone: ZoneId = ny,
+    ): BulkTaskExecutor.ResolvedPlan {
+        val plan = BulkTaskPlanParser.parse(raw)
+        assertTrue("Plan should be valid: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        val tasks = allTasks(db)
+        val result = BulkTaskExecutor.preview((plan as PlanResult.Valid).plan, tasks, emptyList(), nowMillis, zone.id)
+        assertTrue("Preview should succeed: ${result.exceptionOrNull()?.message}", result.isSuccess)
+        return result.getOrThrow()
+    }
+
+    private fun applyOrThrow(raw: String, db: PocketAssistantDatabase, nowMillis: Long): UndoSnapshot {
+        val resolved = resolveOrThrow(raw, db, nowMillis)
+        val result = runBlocking { applier(db).apply(resolved, allTasks(db)) }
+        assertTrue("Apply should succeed: ${result.exceptionOrNull()?.message}", result.isSuccess)
+        return result.getOrThrow()
+    }
+
+    // ---- 1. parser: sloppy model output, contract-level ----------------------
+
+    @Test
+    fun parserRejectsGarbageIds() {
+        // A hallucinated id: the parser only accepts selectors/indices, never raw ids.
+        val result = BulkTaskPlanParser.parse("""{"ops":[{"verb":"complete","ids":["made-up-id-1"]}]}""")
+        assertTrue(result is PlanResult.Invalid)
+    }
+
+    @Test
+    fun parserAcceptsRescheduleMoveAndShift() {
+        val move = BulkTaskPlanParser.parse(
+            """{"ops":[{"verb":"reschedule","targets":[{"selector":"overdue"}],"dueAt":"2027-07-01T10:00:00"}]}"""
+        )
+        assertTrue(move is PlanResult.Valid)
+        val shift = BulkTaskPlanParser.parse(
+            """{"ops":[{"verb":"reschedule","targets":[{"selector":"overdue"}],"shiftDays":3}]}"""
+        )
+        assertTrue(shift is PlanResult.Valid)
+    }
+
+    @Test
+    fun parserRejectsEmptyPlanAndBadVerb() {
+        assertTrue(BulkTaskPlanParser.parse("""{"ops":[]}""") is PlanResult.Invalid)
+        assertTrue(BulkTaskPlanParser.parse("""{"ops":[{"verb":"launch_missiles"}]}""") is PlanResult.Invalid)
+    }
+
+    // ---- 2. selector resolution against the 222-task seed -------------------
+
+    @Test
+    fun overdueSelectorFindsExactlyTheSeedOverdueOpenTasks() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        val resolved = TaskSelectorEvaluator.resolve(
+            Selector(selector = "overdue"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        // Seed facts (verified): 116 open non-recurring with due dates, all in
+        // 2027-01-01..2027-03-16, i.e. overdue relative to 2027-06-15. The 37
+        // done rows and the future ANNUAL occurrences must never match.
+        assertEquals(116, resolved.size)
+        assertTrue(resolved.all { !it.isDone })
+        assertTrue(resolved.all { it.dueAtLocal != null })
+    }
+
+    @Test
+    fun thisWeekWindowMatchesExactlyFiveSeedTasks() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        // Pinned week 2027-06-14..20 contains exactly 5 seed tasks (verified).
+        val week = TaskSelectorEvaluator.resolve(
+            Selector(selector = "this_week"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        assertEquals(5, week.size)
+    }
+
+    @Test
+    fun todayWindowIsComputedPerTasksOwnZone() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        val today = TaskSelectorEvaluator.resolve(
+            Selector(selector = "today"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        // Seed has nothing due exactly 2027-06-15 in any zone.
+        assertEquals(0, today.size)
+    }
+
+    @Test
+    fun textContainsIsAccentAndCaseInsensitive() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        // "café" in DETAILS of 167 seed rows; query with accent stripped and with accent.
+        val cafe = TaskSelectorEvaluator.resolve(
+            Selector(text = "cafe"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        assertEquals(167, cafe.size)
+        val cafeAccent = TaskSelectorEvaluator.resolve(
+            Selector(text = "café"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        assertEquals(cafe.map { it.id }.sorted(), cafeAccent.map { it.id }.sorted())
+    }
+
+    @Test
+    fun annualSelectorMatchesOnlyAnnualRows() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        val annual = TaskSelectorEvaluator.resolve(
+            Selector(recurrence = "annual"),
+            tasks,
+            nowMillis = nyMillis("2027-06-15"),
+            defaultZone = ny.id,
+        )
+        assertEquals(77, annual.size) // verified: ANNUAL = 77 in the seed
+        assertTrue(annual.all { it.recurrence == Recurrence.ANNUAL.name })
+    }
+
+    // ---- 3. preview: read-only, never mutates, aborts on zero-match ---------
+
+    @Test
+    fun previewDoesNotMutateTheDatabase() {
+        val db = seedDb(context())
+        val before = allTasks(db).map { Triple(it.id, it.dueAtLocal, it.dueAt) }.sortedWith(compareBy({ it.first }, { it.second }, { it.third }))
+        resolveOrThrow(
+            """{"ops":[{"verb":"reschedule","targets":[{"selector":"overdue"}],"shiftDays":3}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+        val after = allTasks(db).map { Triple(it.id, it.dueAtLocal, it.dueAt) }.sortedWith(compareBy({ it.first }, { it.second }, { it.third }))
+        assertEquals(before, after)
+    }
+
+    @Test
+    fun zeroMatchPlanIsRejectedAndChangesNothing() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val plan = BulkTaskPlanParser.parse(
+            """{"ops":[{"verb":"delete","targets":[{"text":"zzz-no-such-task"}]}]}"""
+        ) as PlanResult.Valid
+        val result = BulkTaskExecutor.preview(plan.plan, before, emptyList(), nyMillis("2027-06-15"), ny.id)
+        assertTrue(result.isFailure)
+        assertEquals(before.size, allTasks(db).size)
+    }
+
+    // ---- 4. apply/undo: field-for-field restore ----------------------------
+
+    @Test
+    fun editAppendsNotesAndUndoRestoresEveryField() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val target = before.first { it.id == "laura-test-001" }
+
+        val snap = applyOrThrow(
+            """{"ops":[{"verb":"edit","targets":[{"text":"${target.title.take(6)}"}],"notes":"extra note","notesMode":"append"}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        val afterEdit = allTasks(db).first { it.id == "laura-test-001" }
+        assertTrue(afterEdit.details!!.endsWith("extra note"))
+
+        runBlocking { applier(db).undo(snap) }
+        val restored = allTasks(db).first { it.id == "laura-test-001" }
+        assertEquals(target.title, restored.title)
+        assertEquals(target.details, restored.details)
+        assertEquals(target.dueAtLocal, restored.dueAtLocal)
+        assertEquals(target.recurrenceAnchor, restored.recurrenceAnchor)
+        assertEquals(target.isDone, restored.isDone)
+    }
+
+    @Test
+    fun completeRecurringKeepsTaskOpenAndUndoReversesIt() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        // Deterministic single-task target: the first open annual row sorted by id
+        // (the seed's annual rows all have date-only anchors; this one is a
+        // full date-time anchor, so the advance is unambiguous).
+        val annual = before
+            .filter { it.recurrence == Recurrence.ANNUAL.name && !it.isDone }
+            .minBy { it.id }
+        assertNotNull("seed must contain an open annual row", annual)
+
+        // Pin "now" to the task's own due instant so the advance is deterministic:
+        // completing an occurrence advances to the next one strictly after now.
+        val nowMillis = annual.dueAtLocal!!.let {
+            java.time.LocalDateTime.parse(it).atZone(
+                java.time.ZoneId.of(annual.timeZone ?: "America/New_York")
+            ).toInstant().toEpochMilli()
+        }
+        val snap = applyOrThrow(
+            """{"ops":[{"verb":"complete","targets":[{"text":"${annual.title}"}]}]}""",
+            db,
+            nowMillis,
+        )
+
+        val after = allTasks(db).first { it.id == annual.id }
+        // Recurring complete stays open, anchor untouched, occurrence advanced.
+        assertEquals(
+            "complete on recurring must stay open; row=" + after.copy(),
+            false,
+            after.isDone
+        )
+        assertEquals(annual.recurrenceAnchor, after.recurrenceAnchor)
+        assertTrue(after.dueAtLocal!! > annual.dueAtLocal!!)
+
+        runBlocking { applier(db).undo(snap) }
+        val restored = allTasks(db).first { it.id == annual.id }
+        assertEquals(annual.dueAtLocal, restored.dueAtLocal)
+        assertEquals(annual.completedAt, restored.completedAt)
+    }
+
+    @Test
+    fun shiftByWeeksPreservesTimeOfDayAndNeverErodesAnchors() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val annual = before.first { it.recurrence == Recurrence.ANNUAL.name && it.dueAtLocal != null }
+        val anchorBefore = annual.recurrenceAnchor
+
+        applyOrThrow(
+            """{"ops":[{"verb":"reschedule","targets":[{"recurrence":"annual"}],"shiftWeeks":2}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        val after = allTasks(db).first { it.id == annual.id }
+        val oldLocal = LocalDateTime.parse(annual.dueAtLocal!!)
+        val newLocal = LocalDateTime.parse(after.dueAtLocal!!)
+        // Exactly 14 wall-clock days later, same time of day.
+        assertEquals(oldLocal.plusWeeks(2).toLocalDate(), newLocal.toLocalDate())
+        assertEquals(oldLocal.toLocalTime(), newLocal.toLocalTime())
+        // The recurrence anchor is the round-1 bug: it must be byte-identical.
+        assertEquals(anchorBefore, after.recurrenceAnchor)
+    }
+
+    // ---- 5. alarms: re-sync decision on the fresh row ----------------------
+
+    @Test
+    fun rescheduledTaskProducesANewAlarmDecision() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val target = before.first { it.dueAtLocal != null && !it.isDone }
+        val zone = ZoneId.of(target.timeZone ?: "America/New_York")
+
+        applyOrThrow(
+            """{"ops":[{"verb":"reschedule","targets":[{"text":"${target.title.take(6)}"}],"dueAt":"2027-08-01T08:30:00"}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        val fresh = runBlocking { db.taskDao().getById(target.id) }!!
+        val newAlarm = AlarmScheduler.nextAlarmTime(fresh, nyMillis("2027-06-15"))
+        assertNotNull("A rescheduled open task must still arm an alarm", newAlarm)
+        val expectedMillis = LocalDateTime.parse("2027-08-01T08:30:00")
+            .atZone(zone).toInstant().toEpochMilli()
+        assertEquals(expectedMillis, newAlarm)
+    }
+
+    // ---- 6. undo survives a second op (snapshot independence) --------------
+
+    @Test
+    fun undoOfFirstOpStillWorksAfterSecondOpApplied() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val a = before.first { it.id == "laura-test-001" }
+        val b = before.first { it.id == "laura-test-002" }
+
+        val snap1 = applyOrThrow(
+            """{"ops":[{"verb":"edit","targets":[{"text":"${a.title.take(6)}"}],"notes":"first","notesMode":"append"}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+        applyOrThrow(
+            """{"ops":[{"verb":"edit","targets":[{"text":"${b.title.take(6)}"}],"notes":"second","notesMode":"append"}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        // Second op touched a different row; undoing the first must restore it exactly.
+        runBlocking { applier(db).undo(snap1) }
+        val restoredA = allTasks(db).first { it.id == "laura-test-001" }
+        val restoredB = allTasks(db).first { it.id == "laura-test-002" }
+        assertEquals(a.details, restoredA.details)
+        assertTrue(restoredB.details!!.endsWith("second"))
+    }
+
+    // ---- 7. DST: windows in Madrid during a DST switch ---------------------
+
+    @Test
+    fun dstWindowInMadridUsesLocalDatesNotMillis() {
+        // Europe/Madrid DST change 2027-03-28 (02:00 -> 03:00). A "today"
+        // query on 2027-03-27 23:30 Madrid must not sweep in the next day.
+        val now = LocalDateTime.parse("2027-03-27T23:30:00")
+            .atZone(madrid).toInstant().toEpochMilli()
+        val tasks = listOf(
+            task("t1", "before", "2027-03-27T22:00:00", "Europe/Madrid"),
+            task("t2", "after", "2027-03-28T01:00:00", "Europe/Madrid"),
+        )
+        val today = TaskSelectorEvaluator.resolve(
+            Selector(selector = "today"), tasks, now, madrid.id
+        )
+        assertEquals(listOf("t1"), today.map { it.id })
+    }
+}

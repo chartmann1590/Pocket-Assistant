@@ -22,11 +22,24 @@ import java.time.format.DateTimeFormatter
  */
 object ReschedulePlanner {
 
-    private val LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
+    private val LOCAL_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
 
-    /** Exact move: new dueAtLocal string, or null when unparseable. */
+    /**
+     * Exact move: new dueAtLocal string, or null when unparseable. When the
+     * task already has a due time, the incoming date is combined with the
+     * task's EXISTING time-of-day (a model that says "move to March 5" must not
+     * silently reset 09:00 to the parser's 09:00 default). An explicit time in
+     * the input always wins.
+     */
     fun moveTo(task: TaskEntity, isoLocal: String): String? {
         val parsed = BulkTaskPlanParser.parseIsoLocal(isoLocal) ?: return null
+        val explicitTime = isoLocal.trim().length > 10
+        if (!explicitTime) {
+            val existing = task.dueAtLocal?.let { parseLocal(it) }
+            if (existing != null) {
+                return parsed.toLocalDate().atTime(existing.toLocalTime()).format(LOCAL_DT)
+            }
+        }
         return parsed.format(LOCAL_DT)
     }
 

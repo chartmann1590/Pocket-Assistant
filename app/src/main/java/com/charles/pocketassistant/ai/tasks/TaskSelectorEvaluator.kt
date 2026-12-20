@@ -36,7 +36,7 @@ object TaskSelectorEvaluator {
     ): List<TaskEntity> {
         var result = tasks
         selector.selector.trim().lowercase().takeIf { it.isNotBlank() }?.let { due ->
-            result = result.filter { matchesDueWindow(it, due, defaultZone) }
+            result = result.filter { matchesDueWindow(it, due, defaultZone, nowMillis) }
         }
         selector.text.takeIf { it.isNotBlank() }?.let { needle ->
             val n = normalize(needle)
@@ -116,9 +116,9 @@ object TaskSelectorEvaluator {
         return Result.success(resolved.distinctBy { it.id }.sortedBy { it.id })
     }
 
-    private fun matchesDueWindow(task: TaskEntity, due: String, defaultZone: String): Boolean {
+    private fun matchesDueWindow(task: TaskEntity, due: String, defaultZone: String, nowMillis: Long): Boolean {
         val zone = runCatching { ZoneId.of(task.timeZone) }.getOrDefault(runCatching { ZoneId.of(defaultZone) }.getOrDefault(ZoneId.systemDefault()))
-        val today = LocalDate.now(zone)
+        val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
         return when (due) {
             "overdue" -> {
                 val dueLocal = task.dueAtLocal?.let { parseLocal(it) } ?: return false

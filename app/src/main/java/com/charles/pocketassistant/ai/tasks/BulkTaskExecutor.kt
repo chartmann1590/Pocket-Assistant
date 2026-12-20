@@ -49,7 +49,11 @@ object BulkTaskExecutor {
     data class ResolvedPlan(
         val reply: String = "",
         val ops: List<ResolvedOp> = emptyList(),
-        val totalAffected: Int = 0
+        val totalAffected: Int = 0,
+        /** Pinned plan time (the same `now` used for resolution) — appliers
+         *  must use this instead of System.currentTimeMillis() so a pure test
+         *  can pin the clock and recurring completions are deterministic. */
+        val nowMillis: Long = 0L
     )
 
     /**
@@ -119,7 +123,8 @@ object BulkTaskExecutor {
             ResolvedPlan(
                 reply = plan.reply,
                 ops = resolvedOps,
-                totalAffected = affectedIds.size
+                totalAffected = affectedIds.size,
+                nowMillis = nowMillis
             )
         )
     }

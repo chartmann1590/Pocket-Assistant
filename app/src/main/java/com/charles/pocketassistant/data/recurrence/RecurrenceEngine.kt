@@ -127,8 +127,14 @@ object RecurrenceEngine {
         val v = value?.trim() ?: return null
         if (v.isEmpty()) return null
         return runCatching {
-            // Accept both "2027-03-15T09:00:00" and "2027-03-15T09:00" forms.
-            if (v.length == 16) LocalDateTime.parse(v + ":00") else LocalDateTime.parse(v)
+            // Accept "2027-03-15T09:00:00", "2027-03-15T09:00", and date-only
+            // "2027-03-15" forms. JSON/CSV imports can carry date-only anchors
+            // (e.g. "2027-04-04"); a date-only anchor means midnight local.
+            when (v.length) {
+                10 -> LocalDateTime.parse(v + "T00:00:00")
+                16 -> LocalDateTime.parse(v + ":00")
+                else -> LocalDateTime.parse(v)
+            }
         }.getOrNull()
     }
 

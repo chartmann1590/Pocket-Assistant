@@ -83,7 +83,7 @@ class BulkTaskApplier(
                     "complete" -> {
                         for (id in op.targetIds) {
                             byId[id]?.let { restoreRows += TaskSnapshot.fromEntity(it) }
-                            taskRepository.setDone(id, true)
+                            applyComplete(id, plan.nowMillis)
                         }
                     }
                     "delete" -> {
@@ -190,6 +190,42 @@ class BulkTaskApplier(
                 }
             )
         )
+    }
+
+    /**
+     * Round-4: complete one task from a bulk plan.
+     *
+     * Non-recurring: TaskRepository.setDone (flip isDone, keep due date).
+     * Recurring: deterministic bulk contract — stay open, record the
+     * completion, advance the due date to the next occurrence strictly after
+     * the pinned plan time, and clear the snooze marker. TaskRepository's own
+     * recurring path anchors on System.currentTimeMillis(), which a pure test
+     * cannot pin; the applier must honor the plan's nowMillis instead.
+     */
+    private suspend fun applyComplete(taskId: String, nowMillis: Long) {
+        val task = taskDao.getById(taskId) ?: return
+        val rec = Recurrence.fromName(task.recurrence)
+        if (rec == Recurrence.NONE) {
+            taskRepository.setDone(taskId, true)
+            return
+        }
+        val anchor = task.recurrenceAnchor ?: task.dueAtLocal
+        val advanceFrom = maxOf(nowMillis, task.dueAt ?: 0L)
+        val next = RecurrenceEngine.advanceAfterCompletion(
+            recurrence = rec,
+            dueAtLocal = anchor,
+            timeZone = task.timeZone,
+            completedAtMillis = advanceFrom,
+            feb29Policy = Feb29Policy.fromName(task.feb29Policy)
+        )
+        // A recurring completion never leaves the task done while a next
+        // occurrence exists; the anchor is NOT eroded.
+        taskDao.setDone(taskId, next == null, nowMillis, nowMillis)
+        taskDao.setSnoozedUntil(taskId, null)
+        if (next != null) {
+            val nextLocal = RecurrenceEngine.millisToLocalString(next, task.timeZone)
+            taskDao.updateRecurringDueAt(taskId, next, nextLocal, nowMillis)
+        }
     }
 
     /**
