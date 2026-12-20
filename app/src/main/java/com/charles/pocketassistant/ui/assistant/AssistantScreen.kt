@@ -532,8 +532,9 @@ private fun AssistantActionCard(
                 val canConfirm = when (action.status) {
                     AssistantActionStatus.PROPOSED ->
                         isBulk || action.type != "create_reminder" || action.scheduledForMillis != null
-                    AssistantActionStatus.FAILED ->
-                        isBulk || action.type != "create_reminder" || action.scheduledForMillis != null
+                    // Defect 10 (round-4b): FAILED cards should NOT show an enabled confirm button.
+                    // The user must dismiss and retry from the chat, not re-apply a failed action.
+                    AssistantActionStatus.FAILED -> false
                     else -> false
                 }
                 Button(

@@ -954,21 +954,30 @@ class AssistantViewModel @Inject constructor(
     // ---------------------------------------------------------------------
 
     private fun isBulkTaskIntent(question: String): Boolean {
-        val lower = question.lowercase()
-        val verb = listOf(
+        val lower = question.lowercase().trim()
+        // Defect 6 (round-4b): require BOTH a bulk verb AND a group cue.
+        // This is stricter to avoid grabbing chat false positives like "all done with that?"
+        val bulkVerbs = listOf(
+            // English
             "complete", "mark", "finish", "delete", "remove", "move", "shift",
             "reschedule", "edit", "change", "update", "list", "show", "add", "create",
+            // Spanish
             "cumplir", "marcar", "borrar", "eliminar", "mover", "reprogramar",
             "editar", "cambiar", "actualizar", "listar", "mostrar", "crear",
-            "agregar", "anadir"
-        ).any { lower.contains(it) }
-        if (!verb) return false
-        val groupCue = listOf(
-            "all ", "all$", "every", "each", "todas", "todos", "cada",
-            "las tareas", "los recordatorios", "tasks", "reminders",
-            "tareas", "recordatorios"
-        ).any { Regex(it).containsMatchIn(lower) }
-        return groupCue
+            "agregar", "anadir", "a\u00f1adir"
+        )
+        val hasVerb = bulkVerbs.any { lower.contains(it) }
+        if (!hasVerb) return false
+        // Group cue: must reference a group of tasks, not just "all" in isolation.
+        // "all done" or "all set" are NOT bulk intents; "all tasks" or "every task" are.
+        val groupCues = listOf(
+            "all tasks", "all the tasks", "every task", "each task", "all reminders",
+            "all recordatorios", "all the recordatorios", "every reminder",
+            "todas las tareas", "todos los recordatorios", "cada tarea",
+            "las tareas", "los recordatorios", "tareas", "recordatorios"
+        )
+        val hasGroupCue = groupCues.any { lower.contains(it) }
+        return hasGroupCue
     }
 
     /**
@@ -982,9 +991,21 @@ class AssistantViewModel @Inject constructor(
         threadId: String,
         userCreatedAt: Long
     ): Boolean {
-        if (!localLlmEngine.isAvailable()) return false
+        if (!localLlmEngine.isAvailable()) {
+            // Part C: no local model must say so, not silently fall through to Q&A.
+            postBulkReply(question, threadId, userCreatedAt,
+                "Local AI is not installed. Go to Settings → AI to download a model, then try again.")
+            return true
+        }
         val allTasks = taskRepository.getAll()
-        if (allTasks.isEmpty()) return false
+        // Defect 1 (round-4b): create must work on an empty DB — don't bail out.
+        // Only bail if there are no tasks AND the intent is not a create.
+        val allowCreate = Regex("\\b(add|create|new task|crear|agregar|añadir)\\b").containsMatchIn(question.lowercase())
+        if (allTasks.isEmpty() && !allowCreate) {
+            postBulkReply(question, threadId, userCreatedAt,
+                "No tasks yet. Ask me to create one, or add a task from the home screen.")
+            return true
+        }
         // Keyword extraction for the candidate prefilter: drop stopwords.
         val keyword = question.lowercase()
             .split(Regex("[^\\p{L}\\p{N}]+"))
@@ -992,7 +1013,6 @@ class AssistantViewModel @Inject constructor(
             .joinToString(" ")
         val candidates = TaskSelectorEvaluator.prefilter(allTasks, keyword, 40)
         val candidateText = TaskSelectorEvaluator.renderCandidates(candidates)
-        val allowCreate = Regex("\\b(add|create|new task|crear|agregar|añadir)\\b").containsMatchIn(question.lowercase())
         val planResult = localLlmEngine.answerTaskPlan(question, candidateText, allowCreate).getOrElse {
             postBulkReply(question, threadId, userCreatedAt, it.message ?: "The local model could not plan this.")
             return true
@@ -1033,8 +1053,16 @@ class AssistantViewModel @Inject constructor(
         reply: String
     ) {
         val now = System.currentTimeMillis()
+        // Defect 3 (round-4b): use the id returned by saveMessage so the UI message
+        // and the persisted message share the same id (undo survives restart).
+        val messageId = chatRepository.saveMessage(
+            threadId = threadId,
+            role = "assistant",
+            text = reply,
+            createdAt = now
+        )
         val assistantMessage = AssistantMessage(
-            id = "local-assistant-$now",
+            id = messageId,
             role = "assistant",
             text = reply,
             createdAt = now
@@ -1043,12 +1071,6 @@ class AssistantViewModel @Inject constructor(
             messages = stripIntroMessages(_state.value.messages) + assistantMessage,
             running = false,
             runningLabel = ""
-        )
-        chatRepository.saveMessage(
-            threadId = threadId,
-            role = "assistant",
-            text = reply,
-            createdAt = now
         )
     }
 
@@ -1075,8 +1097,17 @@ class AssistantViewModel @Inject constructor(
             fallbackNote = planJson,
             status = AssistantActionStatus.PROPOSED
         )
+        // Defect 3 (round-4b): save first to get the id, then use it in the UI message
+        // and action payload so undo survives restart.
+        val messageId = chatRepository.saveMessage(
+            threadId = threadId,
+            role = "assistant",
+            text = plan.reply.ifBlank { "Here is what I would change:" },
+            createdAt = now,
+            actionsJson = serializeActions(listOf(action.copy(id = "bulk-$now")))
+        )
         val assistantMessage = AssistantMessage(
-            id = "local-assistant-$now",
+            id = messageId,
             role = "assistant",
             text = plan.reply.ifBlank { "Here is what I would change:" },
             createdAt = now,
@@ -1086,13 +1117,6 @@ class AssistantViewModel @Inject constructor(
             messages = stripIntroMessages(_state.value.messages) + assistantMessage,
             running = false,
             runningLabel = ""
-        )
-        chatRepository.saveMessage(
-            threadId = threadId,
-            role = "assistant",
-            text = assistantMessage.text,
-            createdAt = now,
-            actionsJson = serializeActions(listOf(action.copy(id = "bulk-$now")))
         )
     }
 

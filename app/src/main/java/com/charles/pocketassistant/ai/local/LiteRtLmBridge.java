@@ -26,6 +26,14 @@ public final class LiteRtLmBridge implements AutoCloseable {
     private static final String MESSAGE_CLASS = "com.google.ai.edge.litertlm.Message";
     private static final String MESSAGE_COMPANION_CLASS = "com.google.ai.edge.litertlm.Message$Companion";
     private static final String CONTENT_TEXT_CLASS = "com.google.ai.edge.litertlm.Content$Text";
+    private static final String SAMPLER_CONFIG_CLASS = "com.google.ai.edge.litertlm.SamplerConfig";
+
+    // Part A (round-4b): explicit context windows per model tier.
+    // These are the maxNumTokens values for EngineConfig — the model's context length.
+    // Without this, LiteRT-LM 0.8.0 uses a tiny default (often 512), truncating prompts.
+    private static final int CONTEXT_LIGHTWEIGHT = 4096;   // Qwen3 0.6B
+    private static final int CONTEXT_MEDIUM = 4096;        // Qwen 2.5 1.5B
+    private static final int CONTEXT_HEAVY = 8192;         // Gemma variants
 
     private final Context appContext;
     private final Object lock = new Object();
@@ -45,8 +53,17 @@ public final class LiteRtLmBridge implements AutoCloseable {
             ensureEngineLocked(modelPath);
             Object conversation = null;
             try {
+                // Part A (round-4b): log prompt length for debugging truncation issues.
+                Log.i(TAG, "Prompt length: " + prompt.length() + " chars");
+                
+                // Part A (round-4b): use low-temperature SamplerConfig for JSON output.
+                // Temperature 0.2 = deterministic, good for structured tasks.
+                Object samplerConfig = createLowTemperatureSampler();
                 Class<?> conversationConfigClass = Class.forName(CONVERSATION_CONFIG_CLASS);
-                Object conversationConfig = conversationConfigClass.getConstructor().newInstance();
+                Object conversationConfig = conversationConfigClass
+                    .getConstructor(Class.forName(MESSAGE_CLASS), List.class, Class.forName(SAMPLER_CONFIG_CLASS))
+                    .newInstance(null, List.of(), samplerConfig);
+                
                 conversation = engine.getClass()
                     .getMethod("createConversation", conversationConfigClass)
                     .invoke(engine, conversationConfig);
@@ -129,7 +146,10 @@ public final class LiteRtLmBridge implements AutoCloseable {
                     backend,
                     null,
                     null,
-                    null,
+                    // Part A (round-4b): explicit context window per model tier.
+                    // Without this, LiteRT-LM 0.8.0 uses a tiny default (often 512),
+                    // truncating long prompts and causing the model to ignore instructions.
+                    contextForModel(modelPath),
                     cacheDir().getAbsolutePath()
                 );
                 Class<?> engineClass = Class.forName(ENGINE_CLASS);
@@ -154,6 +174,43 @@ public final class LiteRtLmBridge implements AutoCloseable {
     private boolean isInitialized(@NonNull Object candidate) throws Exception {
         Object value = candidate.getClass().getMethod("isInitialized").invoke(candidate);
         return value instanceof Boolean && (Boolean) value;
+    }
+
+    /**
+     * Part A (round-4b): create a SamplerConfig with low temperature for JSON output.
+     * LiteRT-LM 0.8.0 has SamplerConfig(int topK, double topP, double temperature, int seed).
+     * Temperature 0.2 = deterministic, good for structured tasks.
+     */
+    private Object createLowTemperatureSampler() throws Exception {
+        try {
+            Class<?> samplerConfigClass = Class.forName(SAMPLER_CONFIG_CLASS);
+            Constructor<?> constructor = samplerConfigClass.getConstructor(
+                int.class, double.class, double.class, int.class
+            );
+            // topK=40, topP=0.9, temperature=0.2, seed=42 (deterministic)
+            return constructor.newInstance(40, 0.9, 0.2, 42);
+        } catch (Exception e) {
+            Log.w(TAG, "Could not create SamplerConfig; falling back to defaults", e);
+            return null;
+        }
+    }
+
+    /**
+     * Part A (round-4b): determine the context window (maxNumTokens) for a model.
+     * LiteRT-LM 0.8.0 EngineConfig takes Integer maxNumTokens — without it, the
+     * default is often 512, which truncates long prompts. These values match the
+     * model's actual context length from the LiteRT-LM model cards.
+     */
+    private int contextForModel(@NonNull String modelPath) {
+        String lower = modelPath.toLowerCase();
+        if (lower.contains("qwen3-0.6b") || lower.contains("qwen3_0_6b")) {
+            return CONTEXT_LIGHTWEIGHT;
+        }
+        if (lower.contains("qwen2.5-1.5b") || lower.contains("qwen25_1_5b")) {
+            return CONTEXT_MEDIUM;
+        }
+        // Gemma variants and everything else: use the heavy context.
+        return CONTEXT_HEAVY;
     }
 
     private void closeLocked() {

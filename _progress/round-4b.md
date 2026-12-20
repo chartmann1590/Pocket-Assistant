@@ -18,11 +18,23 @@
 - Fixed edit-to-annual: now sets `recurrenceAnchor` from existing `dueAtLocal` when changing to ANNUAL
 - Removed unused `applyComplete` method (was dead code after transactional refactor)
 
+### 2026-12-20 14:45 - ViewModels.kt fixes
+- Fixed `postBulkReply` and `proposeBulkPreview` to use the id returned by `saveMessage` (defect 3: undo survives restart)
+- Fixed `handleBulkTaskIntent`: no local model now posts honest message instead of silently falling through
+- Fixed `handleBulkTaskIntent`: empty DB + create intent now works (doesn't bail out)
+- Improved `isBulkTaskIntent` gate (defect 6): stricter group cues to avoid false positives like "all done"
+
+### 2026-12-20 14:50 - AssistantScreen.kt fix
+- Fixed FAILED card: confirm button now disabled (was enabled, allowing re-apply of failed action)
+
+### 2026-12-20 14:55 - LiteRtLmBridge.java Part A fixes
+- Added explicit context windows per model tier: Qwen3 0.6B=4096, Qwen 2.5 1.5B=4096, Gemma=8192
+- Added low-temperature SamplerConfig (temp=0.2) for JSON output via ConversationConfig constructor
+- Added prompt-length logging for debugging truncation issues
+- Fixed EngineConfig to pass `contextForModel(modelPath)` instead of null maxNumTokens
+
 ### Next
-- ViewModels.kt: wire saveMessage returned id, fix isBulkTaskIntent gate, fix handleBulkTaskIntent empty-DB/no-model paths
-- AssistantScreen.kt: FAILED card confirm button, new strings
-- LiteRtLmBridge.java: Part A (explicit maxNumTokens per tier, low-temp SamplerConfig, logging)
-- TaskIcsFormat.kt: ICS UID dedup
+- TaskIcsFormat.kt: already fixed (UID dedup at line 409)
 - Write all required tests
 - Run full gradle gate
 - Commit and push
