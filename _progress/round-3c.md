@@ -128,11 +128,11 @@
 5. **Dismiss the alarm:**
    - Tap "Dismiss" on the full-screen alarm
    - The alarm should close
-   - The task should be marked as done in the database
+   - The task should stay open (not done, not deleted); the snooze marker is cleared
 
-6. **Verify no re-arm:**
-   - The alarm should not re-arm after dismissal
-   - The task should not appear in the alarm list again
+6. **Verify the task stays armed (recurring) or silent (one-shot):**
+   - For a recurring task: the next occurrence must still be armed after dismissal
+   - For a one-shot task whose due time has passed: no new alarm is armed
 
 7. **Repeat with snooze:**
    - Create another test task with due time 2-3 minutes in the future
@@ -152,7 +152,7 @@
 ### Expected Results
 - Full-screen alarm appears on lock screen for all future tasks with due times
 - Sound and vibration play (owned by AlarmRingService, not AlarmActivity)
-- Dismiss marks task as done and cancels the alarm
+- Dismiss clears the snooze marker only; the task stays open and its next occurrence (if recurring) is still armed
 - Snooze re-arms at the snooze instant
 - Alarms-disabled setting blocks all scheduling
 - Legacy ReminderReceiver alarms are cancelled when alarms are disabled
@@ -167,7 +167,7 @@
 
 **New test file:** `app/src/test/java/com/charles/pocketassistant/alarm/AlarmSyncTest.kt`
 - 12 Robolectric tests covering the six sync behaviours round-3c changed
-- Tests: early completion advance, past-due daily rollover, reopen re-arms alarm, dismiss cancels alarm, alarms-disabled blocks scheduling, snooze re-arms at instant + completion clears marker
+- Tests: early completion advance, past-due daily rollover, reopen re-arms alarm, dismiss clears snooze marker only (task stays open; recurring next occurrence still armed), alarms-disabled blocks scheduling, snooze re-arms at instant + completion clears marker
 
 **Verification:**
 - All 168 unit tests pass (verified via XML test results)

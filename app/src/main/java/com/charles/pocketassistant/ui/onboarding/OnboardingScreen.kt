@@ -58,6 +58,8 @@ import com.charles.pocketassistant.ai.local.ModelConfig
 import com.charles.pocketassistant.ui.OnboardingModeSelection
 import com.charles.pocketassistant.ui.OnboardingViewModel
 import com.charles.pocketassistant.ui.components.SimpleInput
+import androidx.compose.ui.res.stringResource
+import com.charles.pocketassistant.R
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -371,6 +373,27 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                     Text("Set up local AI later", style = MaterialTheme.typography.bodyMedium)
                 }
             }
+
+            // Round-4 skip: always available, completes onboarding with zero AI setup.
+            TextButton(
+                onClick = {
+                    vm.skipAiSetup()
+                    nav.navigate("home") { popUpTo("onboarding") { inclusive = true }; launchSingleTop = true }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    stringResource(R.string.onboarding_skip_ai),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Text(
+                stringResource(R.string.onboarding_skip_ai_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Demo content
             Card(

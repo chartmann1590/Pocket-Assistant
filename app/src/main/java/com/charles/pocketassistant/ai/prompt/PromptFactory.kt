@@ -232,4 +232,94 @@ Question: $question
 
 Reply as JSON: {"reply":"your answer","actions":[],"references":[]}
 """.trimIndent()
+
+    // ── Bulk task operations (round 4) ─────────────────────────────────
+
+    /**
+     * Plan schema the model returns for bulk task operations. Deliberately small:
+     * no free-form titles in edit/complete/delete (the app resolves targets by
+     * selector and shows real titles in the preview), so a small local model
+     * has one job — fill in ops + selectors.
+     *
+     * The candidate list is the ONLY place task ids appear; the model never
+     * sees or writes task ids. It picks indices (T1..Tn) or uses selectors.
+     * "list" is answered by the app rendering the DB — the model only shapes
+     * the selector.
+     */
+    private const val TASK_PLAN_SCHEMA = """
+{
+  "reply": "short one-line summary of what you propose",
+  "ops": [
+    {
+      "verb": "create | complete | reschedule | edit | delete | list",
+      "title": "new task title (create only)",
+      "notes": "notes text (create: initial notes; edit: see notesMode)",
+      "notesMode": "replace | append (edit only)",
+      "dueAt": "ISO-8601 local like 2027-03-25T09:00 (create/reschedule)",
+      "recurrence": "annual | none (create/edit, optional)",
+      "targets": [{"selector": "open | done | overdue | today | this_week | no_date | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD", "text": "keyword or empty", "recurrence": "annual | any | none", "indices": ["T1", "T2"]}],
+      "shiftDays": 7, "shiftWeeks": -1
+    }
+  ]
+}
+"""
+
+    /**
+     * Prompt for bulk task operations. The candidate list is pre-filtered by the
+     * app (keyword/date/recurrence prefilter, capped) — indices T1..Tn refer to
+     * that list only. English + Spanish examples cover all six verbs; creating
+     * new tasks uses the same plan shape (verb "create") so it is previewed
+     * and undoable like every other op.
+     */
+    fun taskPlan(question: String, candidates: String, allowCreateHint: Boolean): String {
+        val createHint = if (allowCreateHint) """
+- To create NEW tasks, use verb "create" with title (and dueAt/recurrence when known). New tasks go through the same preview.
+""" else ""
+        return """
+You are Pocket Assistant. Today is ${currentDateTime()} (device local time).
+You help the user manage their tasks — in bulk when asked. Nothing executes until the user confirms a preview.
+
+Rules:
+- Only act on EXISTING tasks from the numbered candidate list. Use their T-numbers in "indices" when the user points at specific tasks.
+- If the user describes a group ("all overdue bills", "everything about the dentist"), use a selector instead of indices.
+- Never invent task ids or tasks not in the candidate list (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
+- Dates: always absolute ISO-8601 local (2026-12-20T09:00), never "tomorrow".
+- Reschedule: use "dueAt" to move to an exact time, or "shiftDays"/"shiftWeeks" (negative = earlier) to shift keeping the time of day.
+- Edit: "title" renames, "notes"+"notesMode":"append" adds to existing notes, "notesMode":"replace" overwrites them.
+- Delete is only for tasks the user clearly wants gone. When unsure, prefer edit or ask in "reply".
+${createHint.trim()}
+Schema:
+${TASK_PLAN_SCHEMA.trim()}
+
+Examples (EN/ES):
+User: "mark all overdue tasks done" / "marca todas las tareas vencidas como hechas"
+Candidates: T1 Pay electric bill (overdue, due 2026-12-01), T2 Renew library card (overdue, due 2026-12-05), T3 Dentist (due today)
+Output: {"reply":"Marking 2 overdue tasks done.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+
+User: "move everything about the dentist to next Friday 9am" / "mueve todo lo del dentista al viernes que viene a las 9"
+Candidates: T1 Dentist cleaning (due 2026-12-22T10:00), T2 Dental insurance call (due 2027-01-05T09:30)
+Output: {"reply":"Moving 2 dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist","recurrence":"any"}],"dueAt":"2026-12-25T09:00"}]}
+
+User: "shift all annual events back 1 week" / "corre todos los eventos anuales una semana más tarde"
+Candidates: T1 Wedding anniversary (annual, due 2027-03-25T18:00), T2 Mom birthday (annual, due 2027-06-10T09:00)
+Output: {"reply":"Shifting 2 annual events +7 days, same times.","ops":[{"verb":"reschedule","targets":[{"recurrence":"annual"}],"shiftWeeks":1}]}
+
+User: "add a note to my tax tasks: filed electronically" / "añade una nota a mis tareas de impuestos: presentadas electrónicamente"
+Candidates: T1 Tax filing reminder (due 2027-04-15T09:00)
+Output: {"reply":"Adding a note to 1 tax task.","ops":[{"verb":"edit","targets":[{"text":"tax"}],"notes":"filed electronically","notesMode":"append"}]}
+
+User: "create two tasks: renew passport on 2027-02-01 and book hotel for Madrid trip" / "crea dos tareas: renovar el pasaporte el 1 de febrero de 2027 y reservar hotel para el viaje a Madrid"
+Output: {"reply":"Creating 2 tasks.","ops":[{"verb":"create","title":"Renew passport","dueAt":"2027-02-01T09:00"},{"verb":"create","title":"Book hotel for Madrid trip"}]}
+
+User: "delete the old gym tasks" / "borra las tareas viejas del gimnasio"
+Candidates: T1 Gym membership renewal (due 2025-01-10), T2 Cancel gym trial (overdue, due 2026-11-01)
+Output: {"reply":"Which gym tasks should I delete? T1 or both?","ops":[]}
+
+Candidate list:
+$candidates
+
+User request: $question
+Return JSON only, no markdown.
+""".trimIndent()
+    }
 }

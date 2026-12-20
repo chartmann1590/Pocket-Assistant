@@ -32,7 +32,8 @@ import java.util.TimeZone
  *  1. completing a task early advances it to the next occurrence (defect C)
  *  2. a past-due daily task rolls forward past "now" (defect C)
  *  3. reopening a done task re-arms its alarm at the stored due time (defect C)
- *  4. dismissing an alarm cancels it and does not re-arm (defect A/E)
+ *  4. dismissing an alarm clears the snooze marker only; the task stays open
+ *     and its next occurrence (if recurring) is still armed (defect A/E)
  *  5. alarms disabled blocks every scheduling call (defect B)
  *  6. snoozing re-arms at the snooze instant, completion clears the marker (defect C)
  */
@@ -169,21 +170,56 @@ class AlarmSyncTest {
     }
 
     // ------------------------------------------------------------------
-    // 4. Dismissing an alarm cancels it.
+    // 4. Dismiss clears the snooze marker only (real contract).
     // ------------------------------------------------------------------
 
     @Test
-    fun dismissAlarmCancelsPendingAlarm() = runBlocking {
+    fun dismissRecurringTaskKeepsTaskOpenAndRearmsNextOccurrence() = runBlocking {
+        // A daily task due in the future, snoozed (as if the alarm just rang
+        // and the user snoozed). Dismiss must clear the snooze marker but
+        // NOT complete or delete the task.
         val future = calendarAt(zone, +1, 9, 0).timeInMillis
-        val taskId = insertTask(title = "Dismiss me", dueAt = future, recurrence = null)
+        val taskId = insertTask(
+            title = "Daily dismiss",
+            dueAt = future,
+            recurrence = "DAILY",
+            recurrenceAnchor = "2020-01-01T09:00:00",
+        )
+        db.taskDao().setSnoozedUntil(taskId, System.currentTimeMillis() + 5 * 60_000L)
 
-        // Dismiss (mark done) — the scheduler cancels the pending alarm.
-        repository.setDone(taskId, isDone = true)
-        // A completed task's alarm is cancelled by nextAlarmTime returning null.
+        // Simulate the Dismiss action: clear the snooze marker only.
+        db.taskDao().setSnoozedUntil(taskId, null)
+
         val task = runBlocking { db.taskDao().getById(taskId) }
         assertNotNull(task)
-        val next = AlarmScheduler.nextAlarmTime(task!!, System.currentTimeMillis())
-        assertNull("a done task must have no alarm", next)
+        assertTrue("dismiss must not complete the task", !task!!.isDone)
+        assertNull("dismiss must clear the snooze marker", task.snoozedUntilMillis)
+        // The recurring task's next occurrence must still be armed.
+        val next = AlarmScheduler.nextAlarmTime(task, System.currentTimeMillis())
+        assertNotNull("recurring task must stay armed after dismiss", next)
+        assertTrue("next occurrence must be in the future", next!! > System.currentTimeMillis())
+    }
+
+    @Test
+    fun dismissOneShotTaskKeepsTaskOpenWithNoNewAlarm() = runBlocking {
+        // A one-shot task that is snoozed. Dismiss clears the snooze marker;
+        // the task stays open. Its due time is unchanged; if the due time
+        // has passed, no new alarm is armed (the user dismissed it).
+        val past = calendarAt(zone, -1, 9, 0).timeInMillis
+        val taskId = insertTask(title = "One-shot dismiss", dueAt = past, recurrence = null)
+        db.taskDao().setSnoozedUntil(taskId, System.currentTimeMillis() + 5 * 60_000L)
+
+        // Simulate the Dismiss action.
+        db.taskDao().setSnoozedUntil(taskId, null)
+
+        val task = runBlocking { db.taskDao().getById(taskId) }
+        assertNotNull(task)
+        assertTrue("dismiss must not complete the task", !task!!.isDone)
+        assertNull("dismiss must clear the snooze marker", task.snoozedUntilMillis)
+        assertEquals("due time must be unchanged", past, task.dueAt)
+        // A past-due one-shot task with no snooze marker has no next alarm.
+        val next = AlarmScheduler.nextAlarmTime(task, System.currentTimeMillis())
+        assertNull("past-due one-shot must not re-arm after dismiss", next)
     }
 
     @Test

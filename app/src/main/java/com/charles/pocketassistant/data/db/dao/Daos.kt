@@ -113,6 +113,21 @@ interface TaskDao {
     @Query("DELETE FROM tasks WHERE itemId = :itemId")
     suspend fun deleteByItemId(itemId: String)
 
+    /**
+     * Round-4 bulk engine: delete one task by id (used by bulk delete; undo
+     * restores the row via [upsert] from the snapshot).
+     */
+    @Query("DELETE FROM tasks WHERE id = :taskId")
+    suspend fun deleteById(taskId: String)
+
+    /**
+     * Round-4 bulk engine: update title/details of one task without touching
+     * recurrence/anchor/due fields (bulk edit). dueAtLocal changes go through
+     * [updateRecurringDueAt] so the applier keeps one write path per field.
+     */
+    @Query("UPDATE tasks SET title = :title, details = :details, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateTitleDetails(taskId: String, title: String, details: String?, updatedAt: Long)
+
     @Query("DELETE FROM tasks")
     suspend fun deleteAll()
 

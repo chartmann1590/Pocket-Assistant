@@ -10,4 +10,8 @@
     <string name="alarm_action_dismiss">Dismiss</string>
     <string name="alarm_due_prefix">Due %1$s</string>
     <string name="alarm_screen_hint">Snooze delays the alarm; dismiss silences it without completing the task.</string>
+
+    <!-- Round-4 onboarding skip -->
+    <string name="onboarding_skip_ai">Skip for now — set up AI later</string>
+    <string name="onboarding_skip_ai_hint">You can set up AI later in Settings. You can import tasks and use alarms without any model.</string>
 </resources>

@@ -1,0 +1,229 @@
+package com.charles.pocketassistant.ai.tasks
+
+import kotlinx.serialization.json.Json
+
+/**
+ * Round 4: parses raw local-model output into a [BulkTaskPlan].
+ *
+ * Deliberately separate from AiJsonParser.sanitizeAssistant (which hard-filters
+ * to create_task/create_reminder and take(3)): bulk ops have a different shape
+ * and must not be silently truncated.
+ *
+ * Tolerates sloppy output (fenced JSON, trailing prose, missing fields) but
+ * validates semantics strictly: an invalid verb, unparseable date, invented
+ * index, empty selector, or impossible shift rejects the ENTIRE plan
+ * (all-or-nothing). [PlanResult.Invalid] carries an honest user-facing reason.
+ */
+object BulkTaskPlanParser {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val VALID_VERBS = setOf("create", "complete", "reschedule", "edit", "delete", "list")
+    private val VALID_NOTES_MODES = setOf("replace", "append")
+    private val VALID_RECURRENCES = setOf("annual", "none")
+    private val VALID_SELECTORS = setOf("open", "done", "overdue", "today", "this_week", "no_date")
+    private val MAX_OPS = 20
+    private val MAX_INDICES = 40
+
+    fun parse(raw: String): PlanResult {
+        val block = extractJsonBlock(raw.trim()) ?: return PlanResult.Invalid(
+            "The model's reply did not contain JSON. Nothing was changed."
+        )
+        val plan = try {
+            json.decodeFromString(BulkTaskPlan.serializer(), block)
+        } catch (e: Exception) {
+            return PlanResult.Invalid(
+                "Could not read the model's plan (${e.message?.take(80)}). Nothing was changed."
+            )
+        }
+        return validate(plan)
+    }
+
+    /**
+     * Semantic validation. Returns [PlanResult.Valid] only when EVERY op is
+     * well-formed; otherwise [PlanResult.Invalid] with the first problem found.
+     */
+    fun validate(plan: BulkTaskPlan): PlanResult {
+        if (plan.ops.isEmpty()) {
+            return PlanResult.Invalid("The model proposed no operations. Nothing was changed.")
+        }
+        if (plan.ops.size > MAX_OPS) {
+            return PlanResult.Invalid(
+                "The plan has ${plan.ops.size} operations; the limit is $MAX_OPS. Nothing was changed."
+            )
+        }
+        for ((i, op) in plan.ops.withIndex()) {
+            val verb = op.verb.trim().lowercase()
+            if (verb !in VALID_VERBS) {
+                return PlanResult.Invalid(
+                    "Operation ${i + 1} has unknown verb \"${op.verb}\". Nothing was changed."
+                )
+            }
+            when (verb) {
+                "create" -> {
+                    if (op.title.isBlank()) {
+                        return PlanResult.Invalid("Operation ${i + 1} (create) has no title. Nothing was changed.")
+                    }
+                    if (op.dueAt.isNotBlank() && parseIsoLocal(op.dueAt) == null) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} has unparseable dueAt \"${op.dueAt}\". Nothing was changed."
+                        )
+                    }
+                    if (op.recurrence.isNotBlank() && op.recurrence.trim().lowercase() !in VALID_RECURRENCES) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} has unknown recurrence \"${op.recurrence}\". Nothing was changed."
+                        )
+                    }
+                }
+                "complete", "delete" -> {
+                    if (op.targets.isEmpty()) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} ($verb) has no targets. Nothing was changed."
+                        )
+                    }
+                }
+                "list" -> {
+                    if (op.targets.isEmpty()) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (list) has no targets. Nothing was changed."
+                        )
+                    }
+                    // list is read-only: no dueAt/shift/change fields allowed (keeps
+                    // the verb honest — it can never carry a mutation).
+                    if (op.title.isNotBlank() || op.notes.isNotBlank() || op.dueAt.isNotBlank() ||
+                        op.shiftDays != null || op.shiftWeeks != null || op.recurrence.isNotBlank()
+                    ) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (list) cannot carry changes; use edit/reschedule. Nothing was changed."
+                        )
+                    }
+                }
+                "reschedule" -> {
+                    if (op.targets.isEmpty()) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (reschedule) has no targets. Nothing was changed."
+                        )
+                    }
+                    val hasDue = op.dueAt.isNotBlank()
+                    val hasShift = op.shiftDays != null || op.shiftWeeks != null
+                    if (!hasDue && !hasShift) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (reschedule) has neither dueAt nor a shift. Nothing was changed."
+                        )
+                    }
+                    if (hasDue && hasShift) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (reschedule) has both dueAt and a shift; pick one. Nothing was changed."
+                        )
+                    }
+                    if (hasDue && parseIsoLocal(op.dueAt) == null) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} has unparseable dueAt \"${op.dueAt}\". Nothing was changed."
+                        )
+                    }
+                    if (op.shiftDays != null && (op.shiftDays == 0 || kotlin.math.abs(op.shiftDays) > 3660)) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} shiftDays ${op.shiftDays} is out of range (-3660..3660, non-zero). Nothing was changed."
+                        )
+                    }
+                    if (op.shiftWeeks != null && (op.shiftWeeks == 0 || kotlin.math.abs(op.shiftWeeks) > 520)) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} shiftWeeks ${op.shiftWeeks} is out of range (-520..520, non-zero). Nothing was changed."
+                        )
+                    }
+                }
+                "edit" -> {
+                    if (op.targets.isEmpty()) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (edit) has no targets. Nothing was changed."
+                        )
+                    }
+                    val hasChange = op.title.isNotBlank() || op.notes.isNotBlank() || op.recurrence.isNotBlank()
+                    if (!hasChange) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} (edit) changes nothing. Nothing was changed."
+                        )
+                    }
+                    if (op.notesMode.trim().lowercase() !in VALID_NOTES_MODES) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} has unknown notesMode \"${op.notesMode}\". Nothing was changed."
+                        )
+                    }
+                    if (op.recurrence.isNotBlank() && op.recurrence.trim().lowercase() !in VALID_RECURRENCES) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1} has unknown recurrence \"${op.recurrence}\". Nothing was changed."
+                        )
+                    }
+                }
+            }
+            // Target validation (all verbs that use targets).
+            if (op.targets.isNotEmpty()) {
+                for ((t, target) in op.targets.withIndex()) {
+                    val err = validateTarget(target)
+                    if (err != null) {
+                        return PlanResult.Invalid(
+                            "Operation ${i + 1}, target ${t + 1}: $err Nothing was changed."
+                        )
+                    }
+                }
+            }
+        }
+        return PlanResult.Valid(plan)
+    }
+
+    private fun validateTarget(target: Selector): String? {
+        val hasIndices = target.indices.any { it.isNotBlank() }
+        val hasFields = target.selector.isNotBlank() || target.text.isNotBlank() || target.recurrence.isNotBlank()
+        if (!hasIndices && !hasFields) {
+            return "empty selector matches nothing."
+        }
+        if (target.indices.size > MAX_INDICES) {
+            return "too many indices (max $MAX_INDICES)."
+        }
+        for (idx in target.indices) {
+            if (!idx.trim().matches(Regex("T[1-9][0-9]*"))) {
+                return "index \"$idx\" is not a T-number (T1..T${MAX_INDICES})."
+            }
+            val n = idx.trim().drop(1).toIntOrNull() ?: return "index \"$idx\" is not a T-number."
+            if (n > MAX_INDICES) return "index \"$idx\" is out of range (T1..T$MAX_INDICES)."
+        }
+        val sel = target.selector.trim().lowercase()
+        if (sel.isNotBlank()) {
+            if (sel in VALID_SELECTORS) { /* ok */ } else if (sel.contains("..") || sel.length == 10) {
+                // explicit date or date window "yyyy-MM-dd" / "yyyy-MM-dd..yyyy-MM-dd"
+                val parts = sel.split("..")
+                if (parts.size > 2 || parts.any { java.time.LocalDate.parse(it.trim()) == null }) {
+                    return "selector \"$target.selector\" is not a valid date or date window."
+                }
+            } else {
+                return "unknown selector \"$target.selector\"."
+            }
+        }
+        val rec = target.recurrence.trim().lowercase()
+        if (rec.isNotBlank() && rec !in setOf("annual", "any", "none")) {
+            return "unknown recurrence filter \"$target.recurrence\"."
+        }
+        return null
+    }
+
+    /** Extracts the first {...} block from raw model output (fences, prose tolerated). */
+    private fun extractJsonBlock(raw: String): String? =
+        Regex("\\{[\\s\\S]*\\}").find(raw)?.value
+
+    /** Parses "yyyy-MM-dd'T'HH:mm[:ss]" or "yyyy-MM-dd" (time defaults to 09:00). */
+    fun parseIsoLocal(value: String): java.time.LocalDateTime? {
+        val v = value.trim()
+        if (v.isEmpty()) return null
+        return runCatching {
+            when {
+                v.length == 10 -> java.time.LocalDate.parse(v).atTime(9, 0)
+                v.length == 16 -> java.time.LocalDateTime.parse(v + ":00")
+                else -> java.time.LocalDateTime.parse(v)
+            }
+        }.getOrNull()
+    }
+}

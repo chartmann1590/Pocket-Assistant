@@ -336,6 +336,15 @@ class OnboardingViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * Round-4 onboarding skip: complete onboarding with zero AI setup.
+     * aiMode stays LOCAL so the assistant is honest about the missing model
+     * (it says "Local model is not installed" instead of crashing or spinning).
+     */
+    fun skipAiSetup() = viewModelScope.launch {
+        settingsRepository.update { it.copy(onboardingComplete = true, aiMode = AiMode.LOCAL) }
+    }
 }
 
 @HiltViewModel
