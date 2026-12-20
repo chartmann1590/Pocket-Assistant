@@ -84,8 +84,14 @@ class TaskRepository @Inject constructor(
      * (the round-1 bug eroded it because dueAtLocal doubled as the anchor).
      * Non-recurring tasks keep today's behavior: isDone flips, no date change.
      */
-    suspend fun setDone(taskId: String, isDone: Boolean) {
-        val now = System.currentTimeMillis()
+    /**
+     * Round-4b defect 8: injectable clock so a bulk plan's pinned nowMillis is
+     * the single source of truth for recurring completions (one path, no
+     * duplicated advance logic in the applier). [nowMillis] defaults to the
+     * current wall clock; tests and BulkTaskApplier pass plan.nowMillis.
+     */
+    suspend fun setDone(taskId: String, isDone: Boolean, nowMillis: Long = System.currentTimeMillis()) {
+        val now = nowMillis
         val task = taskDao.getById(taskId) ?: return
         val recurrence = com.charles.pocketassistant.data.recurrence.Recurrence.fromName(task.recurrence)
         if (isDone && recurrence != com.charles.pocketassistant.data.recurrence.Recurrence.NONE) {
@@ -175,10 +181,14 @@ class ChatRepository @Inject constructor(
         createdAt: Long,
         actionsJson: String = "[]",
         referencesJson: String = "[]"
-    ) {
+    ): String {
+        // Round-4b defect 3: generate the id HERE and return it so the caller
+        // can persist the same id in its action payload — undo must survive
+        // restarts (confirm → reload → undo present).
+        val messageId = UUID.randomUUID().toString()
         chatMessageDao.upsert(
             ChatMessageEntity(
-                id = UUID.randomUUID().toString(),
+                id = messageId,
                 threadId = threadId,
                 role = role,
                 text = text,
@@ -187,7 +197,7 @@ class ChatRepository @Inject constructor(
                 referencesJson = referencesJson
             )
         )
-        val existingThread = chatThreadDao.getById(threadId) ?: return
+        val existingThread = chatThreadDao.getById(threadId) ?: return messageId
         val updatedTitle = if (role == "user" && existingThread.title == "New chat") {
             text.trim().take(40).ifBlank { existingThread.title }
         } else {
@@ -198,6 +208,7 @@ class ChatRepository @Inject constructor(
             title = updatedTitle,
             updatedAt = createdAt
         )
+        return messageId
     }
 
     suspend fun getRecentMessages(threadId: String, limit: Int = 12): List<ChatMessageEntity> =

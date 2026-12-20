@@ -35,8 +35,14 @@ object TaskSelectorEvaluator {
         defaultZone: String
     ): List<TaskEntity> {
         var result = tasks
+        // Status filter (defect 5): "open"/"done" selectors. Mutations default to
+        // open unless the user explicitly asks for done.
         selector.selector.trim().lowercase().takeIf { it.isNotBlank() }?.let { due ->
-            result = result.filter { matchesDueWindow(it, due, defaultZone, nowMillis) }
+            when (due) {
+                "open" -> result = result.filter { !it.isDone }
+                "done" -> result = result.filter { it.isDone }
+                else -> result = result.filter { matchesDueWindow(it, due, defaultZone, nowMillis) }
+            }
         }
         selector.text.takeIf { it.isNotBlank() }?.let { needle ->
             val n = normalize(needle)
@@ -119,25 +125,25 @@ object TaskSelectorEvaluator {
     private fun matchesDueWindow(task: TaskEntity, due: String, defaultZone: String, nowMillis: Long): Boolean {
         val zone = runCatching { ZoneId.of(task.timeZone) }.getOrDefault(runCatching { ZoneId.of(defaultZone) }.getOrDefault(ZoneId.systemDefault()))
         val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val dueLocal = task.dueAtLocal?.let { parseLocal(it) }
         return when (due) {
             "overdue" -> {
-                val dueLocal = task.dueAtLocal?.let { parseLocal(it) } ?: return false
-                dueLocal.toLocalDate().isBefore(today) && !task.isDone
+                dueLocal?.toLocalDate()?.isBefore(today) == true && !task.isDone
             }
             "today" -> {
-                val dueLocal = task.dueAtLocal?.let { parseLocal(it) } ?: return false
-                dueLocal.toLocalDate() == today
+                dueLocal?.toLocalDate() == today
             }
             "this_week" -> {
-                val dueLocal = task.dueAtLocal?.let { parseLocal(it) } ?: return false
-                val monday = today.with(java.time.DayOfWeek.MONDAY)
-                val sunday = monday.plusDays(6)
-                !dueLocal.toLocalDate().isBefore(monday) && !dueLocal.toLocalDate().isAfter(sunday)
+                dueLocal?.toLocalDate()?.let { d ->
+                    val monday = today.with(java.time.DayOfWeek.MONDAY)
+                    val sunday = monday.plusDays(6)
+                    !d.isBefore(monday) && !d.isAfter(sunday)
+                } ?: false
             }
             "no_date" -> task.dueAtLocal.isNullOrBlank()
             else -> {
                 // explicit date or window "yyyy-MM-dd" / "yyyy-MM-dd..yyyy-MM-dd"
-                val dueLocal = task.dueAtLocal?.let { parseLocal(it) } ?: return false
+                dueLocal ?: return false
                 val parts = due.split("..")
                 when (parts.size) {
                     1 -> {
@@ -161,10 +167,12 @@ object TaskSelectorEvaluator {
         null
     }
 
-    private fun parseLocal(s: String): LocalDateTime = try {
+    private fun parseLocal(s: String): LocalDateTime? = try {
         if (s.contains('T')) LocalDateTime.parse(s) else LocalDate.parse(s).atTime(9, 0)
     } catch (_: Exception) {
-        LocalDateTime.of(2000, 1, 1, 9, 0)
+        // Defect 10: corrupt dueAtLocal must NOT silently become 2000-01-01;
+        // callers treat null as "no date" so the task simply doesn't match.
+        null
     }
 
     /** NFD-normalize, strip combining marks, lowercase: accent-insensitive compare. */

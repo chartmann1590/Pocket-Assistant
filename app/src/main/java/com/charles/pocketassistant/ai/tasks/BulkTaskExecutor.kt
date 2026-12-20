@@ -97,10 +97,21 @@ object BulkTaskExecutor {
                 }
             }
             val distinct = targets.distinctBy { it.id }
-            if (distinct.isEmpty() && verb != "list") {
+            if (distinct.isEmpty() && verb != "list" && verb != "create") {
                 return Result.failure(
                     RuntimeException("Operation ${i + 1} ($verb) matched no tasks. Nothing was changed.")
                 )
+            }
+            // Defect 9: reject ambiguous ops (both indices AND selector fields on the
+            // same target) instead of silently preferring indices.
+            for (target in op.targets) {
+                val hasIndices = target.indices.any { it.isNotBlank() }
+                val hasFields = target.selector.isNotBlank() || target.text.isNotBlank() || target.recurrence.isNotBlank()
+                if (hasIndices && hasFields) {
+                    return Result.failure(
+                        RuntimeException("Operation ${i + 1}: target mixes explicit indices with selector filters; pick one. Nothing was changed.")
+                    )
+                }
             }
             val changes = buildChanges(verb, op, distinct, nowMillis)
             resolvedOps += ResolvedOp(
@@ -123,7 +134,7 @@ object BulkTaskExecutor {
             ResolvedPlan(
                 reply = plan.reply,
                 ops = resolvedOps,
-                totalAffected = affectedIds.size,
+                totalAffected = affectedIds.size + resolvedOps.count { it.verb == "create" },
                 nowMillis = nowMillis
             )
         )
@@ -140,8 +151,18 @@ object BulkTaskExecutor {
         "reschedule" -> targets.map { t ->
             val before = t.dueAtLocal ?: "no date"
             val after = when {
-                op.dueAt.isNotBlank() -> BulkTaskPlanParser.parseIsoLocal(op.dueAt)
-                    ?.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")) ?: before
+                // Defect 2: preview must equal apply. For dueAt moves, use
+                // ReschedulePlanner.moveTo (preserves time-of-day when the model
+                // gives a date-only target) — same function the applier uses.
+                op.dueAt.isNotBlank() -> {
+                    val parsed = BulkTaskPlanParser.parseIsoLocal(op.dueAt)
+                    if (parsed == null) before
+                    else {
+                        val existing = t.dueAtLocal?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
+                        (ReschedulePlanner.moveTo(existing, parsed) ?: parsed)
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))
+                    }
+                }
                 else -> ReschedulePlanner.shift(t, op.shiftDays ?: 0, op.shiftWeeks ?: 0) ?: before
             }
             "${t.title}: $before → $after"

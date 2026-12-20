@@ -108,8 +108,9 @@ $text
     // ── Date/time helper ────────────────────────────────────────────────
 
     private fun currentDateTime(): String {
-        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
-        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+        val now = java.time.ZonedDateTime.now()
+        val date = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
+        val time = now.format(DateTimeFormatter.ofPattern("h:mm a z", Locale.US))
         return "$date at $time"
     }
 
@@ -257,7 +258,7 @@ Reply as JSON: {"reply":"your answer","actions":[],"references":[]}
       "notesMode": "replace | append (edit only)",
       "dueAt": "ISO-8601 local like 2027-03-25T09:00 (create/reschedule)",
       "recurrence": "annual | none (create/edit, optional)",
-      "targets": [{"selector": "open | done | overdue | today | this_week | no_date | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD", "text": "keyword or empty", "recurrence": "annual | any | none", "indices": ["T1", "T2"]}],
+      "targets": [{"selector": "open | done | overdue | today | this_week | no_date | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD", "text": "keyword or empty", "recurrence": "annual | none", "indices": ["T1", "T2"]}],
       "shiftDays": 7, "shiftWeeks": -1
     }
   ]
@@ -298,7 +299,7 @@ Output: {"reply":"Marking 2 overdue tasks done.","ops":[{"verb":"complete","targ
 
 User: "move everything about the dentist to next Friday 9am" / "mueve todo lo del dentista al viernes que viene a las 9"
 Candidates: T1 Dentist cleaning (due 2026-12-22T10:00), T2 Dental insurance call (due 2027-01-05T09:30)
-Output: {"reply":"Moving 2 dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist","recurrence":"any"}],"dueAt":"2026-12-25T09:00"}]}
+Output: {"reply":"Moving 2 dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist"}],"dueAt":"2026-12-25T09:00"}]}
 
 User: "shift all annual events back 1 week" / "corre todos los eventos anuales una semana más tarde"
 Candidates: T1 Wedding anniversary (annual, due 2027-03-25T18:00), T2 Mom birthday (annual, due 2027-06-10T09:00)
@@ -313,7 +314,7 @@ Output: {"reply":"Creating 2 tasks.","ops":[{"verb":"create","title":"Renew pass
 
 User: "delete the old gym tasks" / "borra las tareas viejas del gimnasio"
 Candidates: T1 Gym membership renewal (due 2025-01-10), T2 Cancel gym trial (overdue, due 2026-11-01)
-Output: {"reply":"Which gym tasks should I delete? T1 or both?","ops":[]}
+Output: {"reply":"I will delete both gym tasks. Confirm to proceed.","ops":[{"verb":"delete","targets":[{"indices":["T1","T2"]}]}]}
 
 Candidate list:
 $candidates

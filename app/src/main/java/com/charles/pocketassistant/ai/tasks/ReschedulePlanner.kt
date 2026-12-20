@@ -33,14 +33,21 @@ object ReschedulePlanner {
      */
     fun moveTo(task: TaskEntity, isoLocal: String): String? {
         val parsed = BulkTaskPlanParser.parseIsoLocal(isoLocal) ?: return null
-        val explicitTime = isoLocal.trim().length > 10
+        return moveTo(parsed.toLocalDate().atTime(parsed.toLocalTime()), isoLocal.trim().length > 10, task.dueAtLocal)
+    }
+
+    /**
+     * Overload used by the preview path (defect 2: preview must equal apply).
+     * [existingDueAtLocal] is the task's current dueAtLocal string (nullable).
+     */
+    fun moveTo(parsedTarget: java.time.LocalDateTime, explicitTime: Boolean, existingDueAtLocal: String?): String? {
         if (!explicitTime) {
-            val existing = task.dueAtLocal?.let { parseLocal(it) }
+            val existing = existingDueAtLocal?.let { parseLocal(it) }
             if (existing != null) {
-                return parsed.toLocalDate().atTime(existing.toLocalTime()).format(LOCAL_DT)
+                return parsedTarget.toLocalDate().atTime(existing.toLocalTime()).format(LOCAL_DT)
             }
         }
-        return parsed.format(LOCAL_DT)
+        return parsedTarget.format(LOCAL_DT)
     }
 
     /**
@@ -74,9 +81,10 @@ object ReschedulePlanner {
         }
     }
 
-    private fun parseLocal(s: String): LocalDateTime = try {
+    private fun parseLocal(s: String): LocalDateTime? = try {
         if (s.contains('T')) LocalDateTime.parse(s) else LocalDate.parse(s).atTime(9, 0)
     } catch (_: Exception) {
-        LocalDateTime.of(2000, 1, 1, 9, 0)
+        // Defect 10: corrupt dueAtLocal must NOT silently become 2000-01-01.
+        null
     }
 }

@@ -196,7 +196,7 @@ object BulkTaskPlanParser {
             if (sel in VALID_SELECTORS) { /* ok */ } else if (sel.contains("..") || sel.length == 10) {
                 // explicit date or date window "yyyy-MM-dd" / "yyyy-MM-dd..yyyy-MM-dd"
                 val parts = sel.split("..")
-                if (parts.size > 2 || parts.any { java.time.LocalDate.parse(it.trim()) == null }) {
+                if (parts.size > 2 || parts.any { parseDateOrNull(it.trim()) == null }) {
                     return "selector \"$target.selector\" is not a valid date or date window."
                 }
             } else {
@@ -226,4 +226,13 @@ object BulkTaskPlanParser {
             }
         }.getOrNull()
     }
+
+    /**
+     * Parses "yyyy-MM-dd" into a LocalDate, returning null on impossible dates
+     * (e.g. "2027-02-30") instead of throwing. Used by validateTarget so an
+     * impossible date in a selector yields an honest validation error, not a
+     * crash (defect 7).
+     */
+    private fun parseDateOrNull(value: String): java.time.LocalDate? =
+        runCatching { java.time.LocalDate.parse(value) }.getOrNull()
 }
