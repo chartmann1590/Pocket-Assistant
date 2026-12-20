@@ -170,6 +170,22 @@
 - Tests: early completion advance, past-due daily rollover, reopen re-arms alarm, dismiss cancels alarm, alarms-disabled blocks scheduling, snooze re-arms at instant + completion clears marker
 
 **Verification:**
-- All 168 tests pass (verified via XML test results)
+- All 168 unit tests pass (verified via XML test results)
 - Code compiles successfully
 - No regressions in existing tests
+
+---
+
+## CI Fix (e929c65)
+
+Two instrumentation tests failed on CI after the F.6/F.7 changes:
+
+1. **tasks_emptyState_showsForToday**: F.7 changed the empty-state text from
+   "No tasks for today" to "No tasks due today". Updated the test to match.
+
+2. **tasks_taskWithDueDate_showsDate**: F.6 changed `observeToday` to include
+   overdue tasks, but a task due tomorrow (`now + 24h`) still lands in Upcoming,
+   not Today (because `dueAt >= nextDay`). Updated the test to navigate to the
+   Upcoming tab before asserting.
+
+**Commit:** e929c65 — fix(test): align TasksScreenTest with round-3c F.6/F.7 changes
