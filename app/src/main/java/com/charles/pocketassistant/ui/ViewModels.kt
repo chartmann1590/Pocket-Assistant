@@ -14,6 +14,12 @@ import com.charles.pocketassistant.ai.local.LocalModelManager
 import com.charles.pocketassistant.ai.local.ModelConfig
 import com.charles.pocketassistant.ai.local.LocalModelProfile
 import com.charles.pocketassistant.ai.routing.AiRouter
+import com.charles.pocketassistant.ai.tasks.BulkTaskApplier
+import com.charles.pocketassistant.ai.tasks.BulkTaskExecutor
+import com.charles.pocketassistant.ai.tasks.BulkTaskPlan
+import com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser
+import com.charles.pocketassistant.ai.tasks.TaskSelectorEvaluator
+import com.charles.pocketassistant.alarm.AlarmScheduler
 import com.charles.pocketassistant.data.datastore.AiMode
 import com.charles.pocketassistant.data.datastore.isOllamaConfigured
 import com.charles.pocketassistant.data.db.entity.ChatMessageEntity
@@ -40,7 +46,9 @@ import com.charles.pocketassistant.ocr.OcrEngine
 import com.charles.pocketassistant.util.AssistantDateTimeParser
 import com.charles.pocketassistant.util.ReminderScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Instant
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.Job

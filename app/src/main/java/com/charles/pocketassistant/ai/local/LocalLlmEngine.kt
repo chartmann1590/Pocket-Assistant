@@ -110,6 +110,33 @@ class LocalLlmEngine @Inject constructor(
         return if (retryResult.reply.length > result.reply.length) retryResult else result
     }
 
+    /**
+     * Round-4 Part 2: bulk task-op plan request.
+     *
+     * Returns the RAW cleaned model output for [com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser]
+     * to parse — the engine does NOT validate semantics here (the parser is the single
+     * validation point). Failures are honest: caller gets a Result.failure and changes
+     * nothing.
+     */
+    suspend fun answerTaskPlan(question: String, candidates: String, allowCreateHint: Boolean): Result<String> {
+        if (!isAvailable()) {
+            return Result.failure(RuntimeException("Local model is not installed."))
+        }
+        val modelPath = localModelManager.modelFile().absolutePath
+        val prompt = PromptFactory.taskPlan(question, candidates, allowCreateHint)
+        Log.d(TAG, "Bulk plan prompt length=${prompt.length}")
+        val output = runPrompt(modelPath, prompt).getOrElse { error ->
+            Log.e(TAG, "Bulk plan request failed", error)
+            return Result.failure(RuntimeException(readableFailure(error)))
+        }
+        val cleaned = cleanModelOutput(output)
+        if (cleaned.isBlank()) {
+            return Result.failure(RuntimeException("The local model did not return a response."))
+        }
+        Log.d(TAG, "Bulk plan raw output (${cleaned.length} chars): ${cleaned.take(200)}")
+        return Result.success(cleaned)
+    }
+
     suspend fun selfTest(): String {
         if (!isAvailable()) {
             return "Local model is not installed."

@@ -193,6 +193,19 @@ class BulkTaskApplier(
     }
 
     /**
+     * Round-4 Part 2: JSON helpers so the ViewModel can carry the snapshot in
+     * the persisted action payload (fallbackNote) and restore it later —
+     * undo must survive app restarts, not just the chat session.
+     */
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+        fun snapshotToJson(snapshot: UndoSnapshot): String = json.encodeToString(UndoSnapshot.serializer(), snapshot)
+        fun snapshotFromJson(value: String): UndoSnapshot? = runCatching {
+            json.decodeFromString(UndoSnapshot.serializer(), value)
+        }.getOrNull()
+    }
+
+    /**
      * Round-4: complete one task from a bulk plan.
      *
      * Non-recurring: TaskRepository.setDone (flip isDone, keep due date).
