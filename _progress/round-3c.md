@@ -57,7 +57,9 @@
 - **9f093b8** defect A complete (removed dead full-screen preference)
 - **8f2f347** defect B complete (single scheduling owner, cancel legacy on alarms-off)
 - **62822cd** defects C&D complete (early completion advances, arithmetic recurrence bounds)
-- (next: defect E - alarm activity hardening)
+- **5103434** defect E complete (alarm activity: no sound/vibration, onNewIntent, resource strings, zone-formatted due time)
+- **f153149** defect-D regression fix (anchor-consumed semantics: first candidate is anchor+1 at earliest; daily/weekly/monthly/annual handle anchor-before-after and anchor-after-after; 100k iteration safety valves replace fixed repeat bounds)
+- (next: defect F - smaller fixes)
 
 ---
 
