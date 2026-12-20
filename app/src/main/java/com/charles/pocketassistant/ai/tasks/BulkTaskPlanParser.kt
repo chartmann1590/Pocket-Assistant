@@ -214,6 +214,16 @@ object BulkTaskPlanParser {
     private fun extractJsonBlock(raw: String): String? =
         Regex("\\{[\\s\\S]*\\}").find(raw)?.value
 
+    /**
+     * True when [value] carries an explicit time (16 or 19 chars), i.e. the model
+     * specified a time of day. Date-only (10 chars) means "preserve the task's
+     * existing time-of-day" per defect 2.
+     */
+    fun hasExplicitTime(value: String): Boolean {
+        val v = value.trim()
+        return v.length == 16 || v.length == 19
+    }
+
     /** Parses "yyyy-MM-dd'T'HH:mm[:ss]" or "yyyy-MM-dd" (time defaults to 09:00). */
     fun parseIsoLocal(value: String): java.time.LocalDateTime? {
         val v = value.trim()

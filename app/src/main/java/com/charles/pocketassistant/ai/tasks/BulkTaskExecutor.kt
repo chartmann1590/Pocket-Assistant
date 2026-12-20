@@ -158,9 +158,9 @@ object BulkTaskExecutor {
                     val parsed = BulkTaskPlanParser.parseIsoLocal(op.dueAt)
                     if (parsed == null) before
                     else {
-                        val existing = t.dueAtLocal?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
-                        (ReschedulePlanner.moveTo(existing, parsed) ?: parsed)
-                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))
+                        val hasTime = BulkTaskPlanParser.hasExplicitTime(op.dueAt)
+                        val moved = ReschedulePlanner.moveTo(parsed, hasTime, t.dueAtLocal)
+                        moved ?: before
                     }
                 }
                 else -> ReschedulePlanner.shift(t, op.shiftDays ?: 0, op.shiftWeeks ?: 0) ?: before
