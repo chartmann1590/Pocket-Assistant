@@ -150,3 +150,4 @@ English only. Text-only (no images). Verify before claiming done.
 ### Where I stopped
 - Round 4 complete on laura/offline-ai-tasks. NOT started: Spanish UI (round 5), billing, Ollama bulk path.
 - Not pushed until after this commit; push exactly once at the end.
+- Pushed once: 0aabd09..c4328ab. CI green both runs: Tests 50677153241 (success, 10m31s), Build and release 50677153230 (success, 6m46s). No CI-status commits.
