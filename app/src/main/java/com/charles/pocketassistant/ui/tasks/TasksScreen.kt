@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
@@ -161,8 +162,11 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                 title = {
                     Column {
                         Text("Tasks", fontWeight = FontWeight.Bold)
+                        // Round-3c defect F: count shows the tab's OWN list;
+                        // no `ifEmpty { open }` fallback that mislabels open
+                        // tasks as "today tasks" when today is empty.
                         val count = when (tab) {
-                            0 -> today.ifEmpty { open }.size
+                            0 -> today.size
                             1 -> upcoming.size
                             else -> done.size
                         }
@@ -260,7 +264,11 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     }
                     IconButton(onClick = { showDatePicker = true }) {
                         Icon(
-                            Icons.Default.Add,
+                            // Round-3c defect F.7: a calendar glyph, not the
+                            // same plus used by the Add-task button — two
+                            // identical buttons next to each other read as a
+                            // duplicate action.
+                            Icons.Outlined.Event,
                             contentDescription = "Pick date",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -342,8 +350,10 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                 }
             }
 
+            // Round-3c defect F: list shows the tab's OWN tasks; overdue open
+            // tasks now surface in Today via the observeToday query change.
             val list = when (tab) {
-                0 -> today.ifEmpty { open }
+                0 -> today
                 1 -> upcoming
                 else -> done
             }
@@ -526,8 +536,19 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
                     )
                 }
                 if (task.dueAt != null && task.dueAt > 0) {
+                    // Round-3c defect F.7: include the year when it differs
+                    // from this year, so an old/overdue date doesn't read as
+                    // "today last year".
+                    val dueDate = Date(task.dueAt)
+                    val dueFmt = if (java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) !=
+                        java.util.Calendar.getInstance().apply { time = dueDate }.get(java.util.Calendar.YEAR)
+                    ) {
+                        SimpleDateFormat("MMM d, yyyy, h:mm a", Locale.getDefault())
+                    } else {
+                        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                    }
                     Text(
-                        "Due ${SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(task.dueAt))}",
+                        "Due ${dueFmt.format(dueDate)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (!task.isDone && task.dueAt < System.currentTimeMillis())
                             MaterialTheme.colorScheme.error
@@ -578,8 +599,12 @@ private fun TaskEmptyState(tab: String) {
             )
         }
         Text(
+            // Round-3c defect F: wording matches the new observeToday
+            // (overdue included). Today is no longer "nothing due today",
+            // so the old "No tasks for today" copy would misdescribe a
+            // genuinely empty list.
             when (tab) {
-                "Today" -> "No tasks for today"
+                "Today" -> "No tasks due today"
                 "Upcoming" -> "No upcoming tasks"
                 "Done" -> "No completed tasks"
                 else -> "No tasks"
@@ -589,6 +614,7 @@ private fun TaskEmptyState(tab: String) {
         )
         Text(
             when (tab) {
+                "Today" -> "Nothing due today. Overdue tasks appear here."
                 "Done" -> "Completed tasks will appear here."
                 else -> "Add tasks manually or let AI extract them from your imports."
             },

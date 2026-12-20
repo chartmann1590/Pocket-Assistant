@@ -430,15 +430,17 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     Text("Vibrate", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.alarmVibrationEnabled, onCheckedChange = vm::setAlarmVibrateEnabled)
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                // Round-3c defect F.7: the snooze stepper gets its own row.
+                // Five FilterChips inline in a SpaceBetween Row next to the
+                // label clip on narrow screens; label above, chips below.
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text("Snooze length (minutes)", style = MaterialTheme.typography.bodyMedium)
                     // Simple stepper: 5, 10, 15, 20, 30
                     val snoozeOptions = listOf(5, 10, 15, 20, 30)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
                         snoozeOptions.forEach { mins ->
                             FilterChip(
                                 selected = state.alarmSnoozeMinutes == mins,

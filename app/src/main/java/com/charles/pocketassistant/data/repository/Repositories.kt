@@ -53,7 +53,9 @@ class TaskRepository @Inject constructor(
     private val taskDao: TaskDao,
     private val reminderDao: ReminderDao
 ) {
-    fun observeToday(start: Long, end: Long) = taskDao.observeToday(start, end)
+    // Round-3c defect F: Today query now takes only the end boundary —
+    // overdue tasks (dueAt < start) are included, so `start` is unused.
+    fun observeToday(end: Long) = taskDao.observeToday(end)
     fun observeUpcoming(from: Long) = taskDao.observeUpcoming(from)
     fun observeOpen() = taskDao.observeOpen()
     fun observeDone() = taskDao.observeDone()

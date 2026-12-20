@@ -196,6 +196,14 @@ class AlarmRingService : android.app.Service() {
 
     private fun startAlarmTone() {
         try {
+            // Round-3c defect F.2: make the start idempotent — stop any
+            // player still running before creating a new one. The re-fire
+            // check in onStartCommand only covers a DIFFERENT task; a re-fire
+            // of the same task would otherwise stack a second MediaPlayer.
+            player?.let {
+                try { it.stop(); it.release() } catch (_: Exception) {}
+            }
+            player = null
             // Use the system's default alarm sound via RingtoneManager so we
             // follow the user's own alarm tone choice, on the alarm stream
             // (USAGE_ALARM) — louder than media and bypasses silent mode.
@@ -225,6 +233,9 @@ class AlarmRingService : android.app.Service() {
 
     private fun startVibration() {
         try {
+            // Round-3c defect F.2: idempotent start — cancel any waveform
+            // already running before starting the new one (same-task re-fire).
+            vibrator?.cancel()
             vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                 vm.defaultVibrator
@@ -252,6 +263,11 @@ class AlarmRingService : android.app.Service() {
     }
 
     private fun scheduleAutoStop() {
+        // Round-3c defect F.2: cancel any previous auto-stop job before
+        // replacing it. Old code just reassigned autoStopJob, so a stale
+        // timer from an earlier ring could fire during the new ring and kill
+        // it early.
+        autoStopJob?.cancel()
         autoStopJob = scope.launch {
             delay(AUTO_STOP_MS)
             Log.w(TAG, "Auto-stop after ${AUTO_STOP_MS}ms — stopping alarm")
@@ -275,11 +291,15 @@ class AlarmRingService : android.app.Service() {
             manager.createNotificationChannel(channel)
         }
 
+        // Round-3c defect F.3: unique data URI so tapping the notification
+        // always routes to THIS task's alarm even if two request codes collide.
         val contentIntent = PendingIntent.getActivity(
             this,
             // Round-3b defect 6: full 32-bit hash, not a 0xFFF mask.
             2000 + taskId.hashCode(),
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                data = android.net.Uri.parse("pocketalarm://task/$taskId")
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -302,11 +322,15 @@ class AlarmRingService : android.app.Service() {
             .setContentIntent(contentIntent)
             .addAction(0, getString(R.string.alarm_action_snooze), snoozeIntent)
             .addAction(0, getString(R.string.alarm_action_dismiss), dismissIntent)
+        // Round-3c defect F.3: give the full-screen intent a unique data URI
+        // per task so distinct alarms never collapse onto each other's
+        // PendingIntent (request codes are Ints and can collide across tasks).
         if (fullScreenAllowed) {
             val fullScreenIntent = PendingIntent.getActivity(
                 this,
                 taskId.hashCode() xor 0x7A110000.toInt(),
                 Intent(this, AlarmActivity::class.java).apply {
+                    data = android.net.Uri.parse("pocketalarm://alarm/$taskId")
                     putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
                     putExtra(AlarmReceiver.EXTRA_TITLE, title)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

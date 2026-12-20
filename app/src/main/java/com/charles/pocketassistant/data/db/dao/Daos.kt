@@ -63,8 +63,13 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity)
 
-    @Query("SELECT * FROM tasks WHERE isDone = 0 AND (dueAt IS NULL OR dueAt >= :start AND dueAt < :end) ORDER BY dueAt ASC, createdAt DESC")
-    fun observeToday(start: Long, end: Long): Flow<List<TaskEntity>>
+    // Round-3c defect F: Today includes OVERDUE open tasks (dueAt < start),
+    // not just tasks due inside [start, end). Old query: dueAt >= start AND
+    // dueAt < end, so a task due yesterday was in NO tab — upcoming starts at
+    // the next day boundary. Overdue work is the most visible kind; hide it
+    // nowhere. Undated tasks (dueAt IS NULL) stay in Today as before.
+    @Query("SELECT * FROM tasks WHERE isDone = 0 AND (dueAt IS NULL OR dueAt < :end) ORDER BY COALESCE(dueAt, createdAt) ASC")
+    fun observeToday(end: Long): Flow<List<TaskEntity>>
 
     @Query("SELECT * FROM tasks WHERE isDone = 0 AND dueAt >= :from ORDER BY dueAt ASC, createdAt DESC")
     fun observeUpcoming(from: Long): Flow<List<TaskEntity>>

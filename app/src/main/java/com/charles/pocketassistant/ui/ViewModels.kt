@@ -1701,7 +1701,10 @@ class TasksViewModel @Inject constructor(
 
     private val dayStart = startOfDay(System.currentTimeMillis())
     private val nextDay = dayStart + 24L * 60L * 60L * 1000L
-    val today = taskRepository.observeToday(dayStart, nextDay)
+    // Round-3c defect F: Today includes overdue open tasks, so only the end
+    // boundary matters; the old (dayStart, nextDay) window hid yesterday's
+    // tasks from every tab.
+    val today = taskRepository.observeToday(nextDay)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val upcoming = taskRepository.observeUpcoming(nextDay)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1902,38 +1905,27 @@ class SettingsViewModel @Inject constructor(
                 alarmSnoozeMinutes = s.alarmSnoozeMinutes,
                 alarmSoundEnabled = s.alarmSoundEnabled,
                 alarmVibrationEnabled = s.alarmVibrateEnabled,
-                alarmPermissionStatus = if (android.os.Build.VERSION.SDK_INT >= 31) {
-                    if (appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
-                        "granted"
-                    } else {
-                        "denied"
-                    }
-                } else {
-                    "not_required"
-                },
-                alarmPermissionHint = if (android.os.Build.VERSION.SDK_INT >= 31 &&
-                    !appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
-                    "Exact alarms are disabled. Alarms will use inexact timing. Tap to open alarm settings."
-                } else {
-                    ""
-                },
-                notificationPermissionStatus = if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    if (appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                        == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "denied"
-                } else {
-                    "not_required"
-                },
-                fullScreenIntentStatus = if (android.os.Build.VERSION.SDK_INT >= 34) {
-                    val nm = appContext.getSystemService(android.app.NotificationManager::class.java)
-                    if (nm.canUseFullScreenIntent()) "granted" else "denied"
-                } else {
-                    "not_required"
-                }
+                alarmPermissionStatus = readAlarmPermissionStatus(),
+                alarmPermissionHint = readAlarmPermissionHint(),
+                notificationPermissionStatus = readNotificationPermissionStatus(),
+                fullScreenIntentStatus = readFullScreenIntentStatus()
             )
         }
         .combine(ollamaRemoteModelsState) { ui, models -> ui.copy(ollamaRemoteModels = models) }
         .combine(ollamaModelsLoadingState) { ui, loading -> ui.copy(ollamaModelsLoading = loading) }
-        .combine(_permissionRefreshTick) { ui, _ -> ui }
+        // Round-3c defect F.1: this combine used to be a no-op — it returned
+        // `ui` unchanged, and StateFlow drops equal values, so bumping the
+        // tick never re-emitted and the Alarms section kept showing stale
+        // permission status after returning from a system screen. Now the
+        // tick forces a fresh re-read of the four permission fields.
+        .combine(_permissionRefreshTick) { ui, _ ->
+            ui.copy(
+                alarmPermissionStatus = readAlarmPermissionStatus(),
+                alarmPermissionHint = readAlarmPermissionHint(),
+                notificationPermissionStatus = readNotificationPermissionStatus(),
+                fullScreenIntentStatus = readFullScreenIntentStatus()
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
     private val _testMessage = MutableStateFlow("")
     val testMessage: StateFlow<String> = _testMessage
@@ -1941,6 +1933,40 @@ class SettingsViewModel @Inject constructor(
     fun onPermissionScreenReturned() {
         _permissionRefreshTick.value++
     }
+
+    // Round-3c defect F.1: extracted permission readers so both the main
+    // state build and the refresh-tick combine read the SAME live values
+    // (previously the tick combine was a no-op and stale statuses stuck).
+    private fun readAlarmPermissionStatus(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            if (appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) "granted" else "denied"
+        } else {
+            "not_required"
+        }
+
+    private fun readAlarmPermissionHint(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 31 &&
+            !appContext.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) {
+            "Exact alarms are disabled. Alarms will use inexact timing. Tap to open alarm settings."
+        } else {
+            ""
+        }
+
+    private fun readNotificationPermissionStatus(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (appContext.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "denied"
+        } else {
+            "not_required"
+        }
+
+    private fun readFullScreenIntentStatus(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val nm = appContext.getSystemService(android.app.NotificationManager::class.java)
+            if (nm.canUseFullScreenIntent()) "granted" else "denied"
+        } else {
+            "not_required"
+        }
 
     init {
         viewModelScope.launch {
