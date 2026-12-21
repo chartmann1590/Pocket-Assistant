@@ -9,6 +9,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 
 @Singleton
 class LocalLlmEngine @Inject constructor(
@@ -177,7 +178,12 @@ class LocalLlmEngine @Inject constructor(
     }
 
     private suspend fun runPrompt(modelPath: String, prompt: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching { liteRtLmBridge.generate(modelPath, prompt) }
+        runCatching {
+            // Round-4c: the bridge needs the selected profile id to size the context
+            // window. All profiles share one filename, so the path alone cannot tell them apart.
+            val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+            liteRtLmBridge.generate(modelPath, prompt, profileId)
+        }
     }
 
     private fun readableFailure(error: Throwable): String {

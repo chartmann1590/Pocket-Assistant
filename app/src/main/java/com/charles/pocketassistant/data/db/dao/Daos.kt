@@ -150,13 +150,20 @@ interface TaskDao {
      * through this call.
      */
     @Transaction
-    suspend fun applyBulkOperations(ops: List<TaskEntity>): List<String> {
+    suspend fun applyBulkOperations(ops: List<TaskEntity>, deleteIds: List<String> = emptyList()): List<String> {
         val ids = mutableListOf<String>()
         for (op in ops) {
             if (op.id.isNotEmpty()) {
                 upsert(op)
                 ids += op.id
             }
+        }
+        // Round-4c defect: bulk delete must actually delete rows inside the
+        // same transaction (the applier used to emit a sentinel upsert that
+        // never removed the row).
+        for (id in deleteIds) {
+            deleteById(id)
+            ids += id
         }
         return ids
     }

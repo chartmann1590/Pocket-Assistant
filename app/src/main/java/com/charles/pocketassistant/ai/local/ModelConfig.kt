@@ -10,7 +10,10 @@ data class LocalModelProfile(
     val requiredFreeSpaceMb: Int,
     val requiresAuthToken: Boolean,
     val repoUrl: String,
-    val tokenHelpText: String
+    val tokenHelpText: String,
+    // Round-4c: context window the .litertlm artifact was exported with.
+    // Fed to LiteRT-LM EngineConfig so the bridge never guesses a size.
+    val contextWindowTokens: Int
 )
 
 object ModelConfig {
@@ -30,7 +33,8 @@ object ModelConfig {
             requiredFreeSpaceMb = 1200,
             requiresAuthToken = false,
             repoUrl = "https://huggingface.co/litert-community/Qwen3-0.6B",
-            tokenHelpText = "No Hugging Face token is required for this model."
+            tokenHelpText = "No Hugging Face token is required for this model.",
+            contextWindowTokens = 4096
         ),
         LocalModelProfile(
             id = "qwen25_1_5b_instruct",
@@ -42,7 +46,8 @@ object ModelConfig {
             requiredFreeSpaceMb = 2600,
             requiresAuthToken = false,
             repoUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct",
-            tokenHelpText = "No Hugging Face token is required for this model."
+            tokenHelpText = "No Hugging Face token is required for this model.",
+            contextWindowTokens = 4096
         ),
         LocalModelProfile(
             id = "gemma4_e2b",
@@ -54,7 +59,8 @@ object ModelConfig {
             requiredFreeSpaceMb = 4000,
             requiresAuthToken = false,
             repoUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm",
-            tokenHelpText = "No Hugging Face token is required for this model."
+            tokenHelpText = "No Hugging Face token is required for this model.",
+            contextWindowTokens = 8192
         ),
         LocalModelProfile(
             id = "gemma4_e4b",
@@ -66,7 +72,8 @@ object ModelConfig {
             requiredFreeSpaceMb = 5500,
             requiresAuthToken = false,
             repoUrl = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm",
-            tokenHelpText = "No Hugging Face token is required for this model."
+            tokenHelpText = "No Hugging Face token is required for this model.",
+            contextWindowTokens = 8192
         ),
         LocalModelProfile(
             id = "gemma3n_e2b",
@@ -78,7 +85,8 @@ object ModelConfig {
             requiredFreeSpaceMb = 5500,
             requiresAuthToken = true,
             repoUrl = "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm",
-            tokenHelpText = "Requires a Hugging Face token with Gemma gated-model access."
+            tokenHelpText = "Requires a Hugging Face token with Gemma gated-model access.",
+            contextWindowTokens = 8192
         )
     )
 

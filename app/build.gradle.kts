@@ -166,7 +166,23 @@ dependencies {
     implementation(libs.google.aicore)
     implementation(libs.google.gms.ads)
     implementation(libs.play.review.ktx)
-    implementation(files("libs/litertlm-android-0.8.0-classes.jar"))
+    // Round-4c: the vendored 0.8.0 classes jar is pure-JVM (no JNI .so libs), so the
+    // model could never run on device. Use the real AAR which ships arm64-v8a/x86_64
+    // native libs. Exclude its coroutines-android 1.9.0 dep: 1.9.0 pulls the
+    // coroutines-bom 1.9.0 which constrains kotlinx-coroutines-guava/reactive to
+    // 1.9.0 — those versions are not in the local gradle cache (offline build fails).
+    // The app already declares coroutines-android 1.8.1 (libs.versions.toml), and
+    // litertlm only touches stable coroutines APIs (Flow/produce/SendChannel), so
+    // 1.8.1 is API-compatible and fully cached.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.13.1") {
+        exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
+    }
+    // Round-4c: litertlm 0.13.1's POM pulls kotlin-reflect 2.2.21 (Kotlin metadata 2.2.0),
+    // which the Kotlin 1.9.24 kapt metadata reader rejects (cap 2.1.0). litertlm only uses
+    // kotlin-reflect for its optional tool-calling (ToolKt/ReflectionTool), which this app
+    // never invokes — LiteRtLmBridge uses pure Java reflection (Class.forName/Method.invoke).
+    // Exclude kotlin-reflect from the litertlm dep entirely.
 
     testImplementation(libs.junit)
     // Plain-SQLite harness for the real Room migration test (non-Android JVM).

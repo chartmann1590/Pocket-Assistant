@@ -127,6 +127,7 @@ English only. Text-only (no images). Verify before claiming done.
 - LocalLlmEngine ONLY (answerTaskPlan → runPrompt → cleanModelOutput → parser). Ollama/Nano stay OFF the bulk path: OllamaRepositoryImpl has no plan-format call and adding one was not cheap — ordinary Q&A still routes through it unchanged.
 - Bulk gate: isBulkTaskIntent (EN+ES verb list + group cue regex) intercepts in send() right after saving the user message, BEFORE RAG retrieval. Falls through to the normal path only when the engine is unavailable or the DB has zero tasks; once the engine was used, any failure is an honest reply (never falls through).
 - Ordinary Q&A untouched: non-bulk questions never reach the engine.
+- **CORRECTION (round-4c, 2026-12-21)**: The code wiring described above was correct, but local model inference could not run on device because the vendored `litertlm-android-0.8.0-classes.jar` is pure JVM with zero JNI `.so` native libraries. Round-4c switched to the real Android AAR `com.google.ai.edge.litertlm:litertlm-android:0.13.1` and rewrote `LiteRtLmBridge.java` for the 0.13.1 API surface. The wiring is now functional.
 
 ### List answers
 - List-only plans answered immediately from the DB (BulkTaskExecutor.listAnswer renders real titles); no card, model only shaped the selector.

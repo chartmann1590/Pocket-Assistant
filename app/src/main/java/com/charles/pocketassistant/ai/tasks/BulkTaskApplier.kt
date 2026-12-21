@@ -78,13 +78,16 @@ class BulkTaskApplier(
     ): Result<UndoSnapshot> {
         val restoreRows = mutableListOf<TaskSnapshot>()
         val createdIds = mutableListOf<String>()
+        val deleteIds = mutableListOf<String>()
         val byId = allTasks.associateBy { it.id }
         try {
             // Defect 4 (round-4b): one Room transaction for the whole plan, so a
             // mid-plan failure cannot leave half the plan written.
-            taskDao.applyBulkOperations(
-                buildMutationList(plan.ops, byId, restoreRows, createdIds, plan.nowMillis)
-            )
+            // Round-4c defect: the "delete" verb used to emit a sentinel
+            // (isDone=true) upsert that never removed the row. Deletes now go
+            // through the SAME transaction via deleteByIds.
+            val mutations = buildMutationList(plan.ops, byId, restoreRows, createdIds, deleteIds, plan.nowMillis)
+            taskDao.applyBulkOperations(mutations, deleteIds)
         } catch (e: Exception) {
             return Result.failure(RuntimeException(e.message ?: "Apply failed; nothing was changed."))
         }
@@ -104,13 +107,17 @@ class BulkTaskApplier(
     /**
      * Defect 4 (round-4b): build the list of entity mutations for the transactional
      * apply. Each op is translated into a single [TaskEntity] upsert (or a no-op for
-     * read-only verbs). The caller wraps this in one Room transaction.
+     * read-only verbs). Round-4c defect: the "delete" verb emitted a sentinel
+     * (isDone=true) upsert that never removed the row — deletes are collected in
+     * [deleteIds] and executed by the same transaction. The caller wraps this in
+     * one Room transaction.
      */
     private suspend fun buildMutationList(
         ops: List<BulkTaskExecutor.ResolvedOp>,
         byId: Map<String, TaskEntity>,
         restoreRows: MutableList<TaskSnapshot>,
         createdIds: MutableList<String>,
+        deleteIds: MutableList<String>,
         nowMillis: Long
     ): List<TaskEntity> {
         val mutations = mutableListOf<TaskEntity>()
@@ -127,9 +134,10 @@ class BulkTaskApplier(
                     for (id in op.targetIds) {
                         val task = byId[id] ?: continue
                         restoreRows += TaskSnapshot.fromEntity(task)
-                        // Delete: mark as deleted via a sentinel so the transactional
-                        // apply removes it. Undo restores the full row.
-                        mutations += task.copy(isDone = true, updatedAt = nowMillis)
+                        // Round-4c defect: a real delete inside the transaction
+                        // (was: sentinel isDone=true upsert that never removed
+                        // the row). Undo restores the full row via upsert.
+                        deleteIds += id
                     }
                 }
                 "reschedule" -> {

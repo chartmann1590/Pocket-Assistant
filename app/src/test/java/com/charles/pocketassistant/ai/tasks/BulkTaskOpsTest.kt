@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -158,9 +159,24 @@ class BulkTaskOpsTest {
     }
 
     @Test
-    fun parserRejectsEmptyPlanAndBadVerb() {
+    fun parserRejectsBadVerbAndTrulyEmptyPlan() {
+        // 4c defect 7: an empty ops list with a non-blank reply is a legitimate
+        // "no match" answer from the model (e.g. "I couldn't find any overdue
+        // tasks"), and must be Valid so the reply is posted instead of a blind
+        // error. Only empty ops AND empty reply is Invalid.
         assertTrue(BulkTaskPlanParser.parse("""{"ops":[]}""") is PlanResult.Invalid)
         assertTrue(BulkTaskPlanParser.parse("""{"ops":[{"verb":"launch_missiles"}]}""") is PlanResult.Invalid)
+    }
+
+    @Test
+    fun parserAcceptsEmptyOpsWithReplyAsNoMatchPlan() {
+        val result = BulkTaskPlanParser.parse(
+            """{"ops":[],"reply":"No overdue tasks found right now."}"""
+        )
+        assertTrue("empty ops + reply must be a Valid no-match plan", result is PlanResult.Valid)
+        val valid = result as PlanResult.Valid
+        assertTrue(valid.plan.ops.isEmpty())
+        assertEquals("No overdue tasks found right now.", valid.plan.reply)
     }
 
     // ---- 2. selector resolution against the 222-task seed -------------------
@@ -551,5 +567,71 @@ class BulkTaskOpsTest {
         runBlocking { applier(db).undo(restoredSnap) }
         val afterUndo = allTasks(db).first { it.id == t.id }
         assertEquals(t.dueAtLocal, afterUndo.dueAtLocal)
+    }
+
+    // ---- 4c defect 4: bulk delete actually deletes, undo restores ----------
+
+    @Test
+    fun deleteVerbRemovesRowsAndUndoRestoresThemFieldForField() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        val target = before.first { it.id == "laura-test-001" }
+        val countBefore = before.size
+
+        // Delete via the delete verb (full unique title — the selector does
+        // substring matching, so a truncated prefix would match dozens).
+        val snap = applyOrThrow(
+            """{"ops":[{"verb":"delete","targets":[{"text":"${target.title}"}]}]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        // The row must be GONE (4c defect: the old sentinel isDone=true upsert
+        // never removed it — the row survived with isDone flipped).
+        val afterDelete = allTasks(db)
+        assertEquals("Deleted task must be gone from the DB", countBefore - 1, afterDelete.size)
+        assertNull("Deleted task row must not exist", afterDelete.firstOrNull { it.id == target.id })
+
+        // Undo must restore the full prior row, field-for-field.
+        runBlocking { applier(db).undo(snap) }
+        val restored = allTasks(db).firstOrNull { it.id == target.id }
+        assertNotNull("Undo must restore the deleted row", restored)
+        assertEquals(target.title, restored!!.title)
+        assertEquals(target.details, restored.details)
+        assertEquals(target.isDone, restored.isDone)
+        assertEquals(target.dueAtLocal, restored.dueAtLocal)
+        assertEquals(target.recurrence, restored.recurrence)
+        assertEquals(countBefore, allTasks(db).size)
+    }
+
+    @Test
+    fun deleteOfManyTasksRemovesAllRowsInOneTransaction() {
+        val db = seedDb(context())
+        val before = allTasks(db)
+        // Delete two distinct known tasks by text.
+        val t1 = before.first { it.id == "laura-test-001" }
+        val t2 = before.first { it.id == "laura-test-002" }
+        val countBefore = before.size
+
+        val snap = applyOrThrow(
+            """{"ops":[
+                {"verb":"delete","targets":[{"text":"${t1.title}"}]},
+                {"verb":"delete","targets":[{"text":"${t2.title}"}]}
+            ]}""",
+            db,
+            nyMillis("2027-06-15"),
+        )
+
+        val afterDelete = allTasks(db)
+        assertEquals(countBefore - 2, afterDelete.size)
+        assertNull(afterDelete.firstOrNull { it.id == t1.id })
+        assertNull(afterDelete.firstOrNull { it.id == t2.id })
+
+        // Undo restores both rows.
+        runBlocking { applier(db).undo(snap) }
+        val afterUndo = allTasks(db)
+        assertEquals(countBefore, afterUndo.size)
+        assertNotNull(afterUndo.firstOrNull { it.id == t1.id })
+        assertNotNull(afterUndo.firstOrNull { it.id == t2.id })
     }
 }

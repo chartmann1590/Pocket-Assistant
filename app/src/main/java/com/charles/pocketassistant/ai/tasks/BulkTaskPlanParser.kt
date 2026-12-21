@@ -49,7 +49,15 @@ object BulkTaskPlanParser {
      */
     fun validate(plan: BulkTaskPlan): PlanResult {
         if (plan.ops.isEmpty()) {
-            return PlanResult.Invalid("The model proposed no operations. Nothing was changed.")
+            // Round-4c defect: the prompt tells the model "If nothing matches,
+            // say so in 'reply' and return ops: []" — so empty ops with an
+            // explanatory reply is a VALID no-match plan (the user gets the
+            // model's honest answer), not an error. Empty ops with an empty
+            // reply stays invalid (nothing usable at all).
+            if (plan.reply.isBlank()) {
+                return PlanResult.Invalid("The model proposed no operations. Nothing was changed.")
+            }
+            return PlanResult.Valid(plan)
         }
         if (plan.ops.size > MAX_OPS) {
             return PlanResult.Invalid(

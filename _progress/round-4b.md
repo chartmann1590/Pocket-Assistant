@@ -32,6 +32,7 @@
 - Added low-temperature SamplerConfig (temp=0.2) for JSON output via ConversationConfig constructor
 - Added prompt-length logging for debugging truncation issues
 - Fixed EngineConfig to pass `contextForModel(modelPath)` instead of null maxNumTokens
+- **CORRECTION (round-4c, 2026-12-21)**: These code changes were made, but the bridge could not work because the vendored `litertlm-android-0.8.0-classes.jar` is pure JVM with zero JNI `.so` native libraries. Inference never ran on device. Round-4c discovered this and switched to the real Android AAR `com.google.ai.edge.litertlm:litertlm-android:0.13.1` with a complete bridge rewrite for the 0.13.1 API surface.
 
 ### 2026-12-20 23:48 - BulkTaskOpsTest: 2 new tests added
 - Added `undoOfOlderCardAfterNewerOpOnSameTaskRestoresPreCardState` (defect 10)

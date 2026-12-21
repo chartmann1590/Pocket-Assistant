@@ -672,7 +672,7 @@ class AssistantViewModel @Inject constructor(
     private val directAnswerEngine: DirectAnswerEngine,
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context
 ) : ViewModel() {
-    private companion object {
+    companion object {
         // ~6000 chars ≈ ~1500 tokens, leaving room for prompt template + question + response
         const val LOCAL_CONTEXT_CHAR_LIMIT = 6000
 
@@ -694,6 +694,71 @@ class AssistantViewModel @Inject constructor(
             "semana", "mes", "año", "dias", "semanas", "meses", "años", "tarea", "tareas",
             "recordatorio", "recordatorios", "favor", "puedes", "podrías"
         )
+
+        // 4c defect 6: gate regexes for bulk-task intent detection.
+        // Verb: word-boundary alternation with common inflections (EN + ES).
+        val BULK_VERB_PATTERN = Regex(
+            "\\b(complete[sd]?|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
+                "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
+                "|edit[s]?|chang(?:e|es|ed)|updat(?:e|es|ed)|list[sed]?|show(?:s|ing|n)?" +
+                "|add(?:s|ed)?|creat(?:e|es|ed)|cancel[l]?|archiv(?:e|es|ed)|snooz(?:e|es|ed)" +
+                "|tick|completa[r]?|marc[aá]?[ar]?|borr[aá]?[ar]?|elimin[aá]?[ar]?" +
+                "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
+                "|mostr[aá]?[ar]?|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)" +
+                "|termina[r]?|cancela[r]?|archiva[r]?|aplaza[r]?|tacha[r]?|posterga[r]?" +
+                "|quitar|quita|poner|pon)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        // Group: quantifier + noun (up to 3 words between) OR bare plural noun.
+        val BULK_GROUP_PATTERN = Regex(
+            "\\b(all|every|each|las|los|todas?|todos?|cada)\\b(?:\\s+\\S{1,24}){0,3}?\\s*" +
+                "\\b(tasks?|tareas?|reminders?|recordatorios?)\\b" +
+                "|\\b(tasks|tareas|reminders|recordatorios)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * Pure bulk-intent gate (4c defect 6): a bulk verb regex, a quantifier+noun
+         * or bare-noun regex, and a position check that the verb precedes the group
+         * cue, so "the tasks are all done" and "what tasks should I complete" stay
+         * out while inflected EN/ES bulk commands pass.
+         */
+        fun isBulkTaskIntent(question: String): Boolean {
+            val verbMatch = BULK_VERB_PATTERN.find(question) ?: return false
+            val groupMatch = BULK_GROUP_PATTERN.find(question) ?: return false
+            return verbMatch.range.first < groupMatch.range.first
+        }
+
+        /**
+         * Card body for a bulk preview: the model's reply followed by the per-task
+         * change lines the executor resolved, capped so the card stays readable
+         * (overflow is counted). Round 4c fix for the blind preview card. Pure
+         * function so unit tests can assert it.
+         */
+        internal fun bulkPreviewCardText(
+            reply: String,
+            summary: String,
+            resolvedOps: List<BulkTaskExecutor.ResolvedOp>
+        ): String {
+            val sb = StringBuilder()
+            sb.append(reply.ifBlank { summary.ifBlank { "Here is what I would change:" } })
+            val cap = 12
+            if (resolvedOps.isNotEmpty()) {
+                sb.append('\n')
+                resolvedOps.take(cap).forEachIndexed { index, op ->
+                    sb.append(index + 1).append(". ")
+                    sb.append(op.changes.joinToString("; "))
+                    sb.append('\n')
+                }
+                if (resolvedOps.size > cap) {
+                    sb.append("… and ").append(resolvedOps.size - cap).append(" more.\n")
+                }
+                sb.append("Confirm to apply, or ignore to discard.")
+            } else {
+                sb.append("Confirm to apply.")
+            }
+            return sb.toString().trimEnd()
+        }
     }
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -954,30 +1019,14 @@ class AssistantViewModel @Inject constructor(
     // ---------------------------------------------------------------------
 
     private fun isBulkTaskIntent(question: String): Boolean {
-        val lower = question.lowercase().trim()
-        // Defect 6 (round-4b): require BOTH a bulk verb AND a group cue.
-        // This is stricter to avoid grabbing chat false positives like "all done with that?"
-        val bulkVerbs = listOf(
-            // English
-            "complete", "mark", "finish", "delete", "remove", "move", "shift",
-            "reschedule", "edit", "change", "update", "list", "show", "add", "create",
-            // Spanish
-            "cumplir", "marcar", "borrar", "eliminar", "mover", "reprogramar",
-            "editar", "cambiar", "actualizar", "listar", "mostrar", "crear",
-            "agregar", "anadir", "a\u00f1adir"
-        )
-        val hasVerb = bulkVerbs.any { lower.contains(it) }
-        if (!hasVerb) return false
-        // Group cue: must reference a group of tasks, not just "all" in isolation.
-        // "all done" or "all set" are NOT bulk intents; "all tasks" or "every task" are.
-        val groupCues = listOf(
-            "all tasks", "all the tasks", "every task", "each task", "all reminders",
-            "all recordatorios", "all the recordatorios", "every reminder",
-            "todas las tareas", "todos los recordatorios", "cada tarea",
-            "las tareas", "los recordatorios", "tareas", "recordatorios"
-        )
-        val hasGroupCue = groupCues.any { lower.contains(it) }
-        return hasGroupCue
+        // 4c defect 6: the old exact-phrase lists missed inflected verbs
+        // ("marca todas las tareas" — only "marcar" was listed) and quantifier
+        // groups ("list all overdue tasks" — no cue matched). Now: a verb regex,
+        // a quantifier+noun or bare-noun regex, and a position check that the
+        // verb precedes the group cue so "the tasks are all done" and
+        // "what tasks should I complete" stay out. Logic lives in the companion
+        // so it is unit-testable without a ViewModel.
+        return Companion.isBulkTaskIntent(question)
     }
 
     /**
@@ -1032,6 +1081,14 @@ class AssistantViewModel @Inject constructor(
                     return true
                 }
                 val plan = previewed.getOrThrow()
+                // Round-4c defect: a valid "no match" plan (empty ops + a reply,
+                // per the prompt's own contract) must post the model's honest
+                // reply instead of crashing into a blind empty preview card.
+                if (plan.ops.isEmpty()) {
+                    postBulkReply(question, threadId, userCreatedAt,
+                        plan.reply.ifBlank { "No matching tasks." })
+                    return true
+                }
                 // List-only plans: answer immediately from the DB, no card needed.
                 if (plan.ops.isNotEmpty() && plan.ops.all { it.verb == "list" }) {
                     val ids = plan.ops.flatMap { it.targetIds }.toSet()
@@ -1053,22 +1110,17 @@ class AssistantViewModel @Inject constructor(
         reply: String
     ) {
         val now = System.currentTimeMillis()
-        // Defect 3 (round-4b): use the id returned by saveMessage so the UI message
-        // and the persisted message share the same id (undo survives restart).
-        val messageId = chatRepository.saveMessage(
+        // Round 4c: persist only and let the Room observer emit the row.
+        // Round-4b's defect 3 fix hand-appended a UI message with the
+        // persisted id while the observer emitted the same row, crashing the
+        // chat's LazyColumn with a duplicate-key error.
+        chatRepository.saveMessage(
             threadId = threadId,
             role = "assistant",
             text = reply,
             createdAt = now
         )
-        val assistantMessage = AssistantMessage(
-            id = messageId,
-            role = "assistant",
-            text = reply,
-            createdAt = now
-        )
         _state.value = _state.value.copy(
-            messages = stripIntroMessages(_state.value.messages) + assistantMessage,
             running = false,
             runningLabel = ""
         )
@@ -1097,28 +1149,32 @@ class AssistantViewModel @Inject constructor(
             fallbackNote = planJson,
             status = AssistantActionStatus.PROPOSED
         )
-        // Defect 3 (round-4b): save first to get the id, then use it in the UI message
-        // and action payload so undo survives restart.
-        val messageId = chatRepository.saveMessage(
+        val cardText = bulkPreviewCardText(plan.reply, summary, plan.ops)
+        // Round 4c: persist only and let the Room observer emit the row (the
+        // round-4b hand-append crashed the chat with duplicate keys). The card
+        // body now lists the per-task change lines the executor resolved so the
+        // preview is not blind (old card showed only the model's reply).
+        chatRepository.saveMessage(
             threadId = threadId,
             role = "assistant",
-            text = plan.reply.ifBlank { "Here is what I would change:" },
+            text = cardText,
             createdAt = now,
             actionsJson = serializeActions(listOf(action.copy(id = "bulk-$now")))
         )
-        val assistantMessage = AssistantMessage(
-            id = messageId,
-            role = "assistant",
-            text = plan.reply.ifBlank { "Here is what I would change:" },
-            createdAt = now,
-            actions = listOf(action.copy(id = "bulk-$now"))
-        )
         _state.value = _state.value.copy(
-            messages = stripIntroMessages(_state.value.messages) + assistantMessage,
             running = false,
             runningLabel = ""
         )
     }
+
+    /**
+     * Card body for a bulk preview. Logic lives in the companion (pure, testable).
+     */
+    internal fun bulkPreviewCardText(
+        reply: String,
+        summary: String,
+        resolvedOps: List<BulkTaskExecutor.ResolvedOp>
+    ): String = Companion.bulkPreviewCardText(reply, summary, resolvedOps)
 
     private fun isLocalModelFailure(reply: String): Boolean =
         reply.startsWith("Local model failed") ||
