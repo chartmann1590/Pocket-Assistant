@@ -7,6 +7,7 @@ import com.charles.pocketassistant.alarm.AlarmScheduler
 import com.charles.pocketassistant.data.db.PocketAssistantDatabase
 import com.charles.pocketassistant.data.db.entity.TaskEntity
 import com.charles.pocketassistant.data.repository.ItemRepository
+import com.charles.pocketassistant.data.repository.ChatRepository
 import com.charles.pocketassistant.data.repository.TaskRepository
 import com.charles.pocketassistant.data.recurrence.Recurrence
 import kotlinx.coroutines.runBlocking
@@ -429,5 +430,126 @@ class BulkTaskOpsTest {
             Selector(selector = "today"), tasks, now, madrid.id
         )
         assertEquals(listOf("t1"), today.map { it.id })
+    }
+
+    // ---- Part A: prompt budget at 222-task scale ------------------------------
+
+    @Test
+    fun promptFitsSmallestTierContextAt222Scale() {
+        val db = seedDb(context())
+        val tasks = allTasks(db)
+        // The ViewModel caps candidates to 40 via prefilter (ViewModels.kt:1014).
+        // At 222 tasks the full list would be ~22k chars, but the app only
+        // offers 40 candidates to the prompt.
+        val capped = tasks.take(40)
+        val candidates = com.charles.pocketassistant.ai.tasks.TaskSelectorEvaluator.renderCandidates(capped)
+        val prompt = com.charles.pocketassistant.ai.prompt.PromptFactory.taskPlan(
+            question = "mark all overdue tasks done and reschedule the weekly ones to friday",
+            candidates = candidates,
+            allowCreateHint = false
+        )
+        // 4096-token tier, ~3 chars/token conservative.
+        assertTrue(
+            "prompt was ${prompt.length} chars, over the 4096-token budget",
+            prompt.length <= 12000
+        )
+    }
+
+    // ---- defect 9: every few-shot example parses through the real parser ----
+
+    @Test
+    fun everyFewShotExampleParsesCleanly() {
+        val raw = com.charles.pocketassistant.ai.prompt.PromptFactory.taskPlan(
+            question = "test",
+            candidates = "",
+            allowCreateHint = false
+        )
+        // Find all JSON-like objects in the prompt examples (they all start with {"reply")
+        // Use greedy match to capture the full nested structure
+        val matches = Regex("\\{\"reply\".*\\}").findAll(raw).map { it.value }.toList()
+        assertTrue("found no few-shot examples in the prompt", matches.isNotEmpty())
+        for (example in matches) {
+            val result = com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(example)
+            val reason = (result as? PlanResult.Invalid)?.reason
+            assertTrue(
+                "example failed to parse: $example\nreason: $reason",
+                result is PlanResult.Valid
+            )
+        }
+    }
+
+    // ---- defect 10: undo of an older card after a newer op on the same task ----
+
+    @Test
+    fun undoOfOlderCardAfterNewerOpOnSameTaskRestoresPreCardState() {
+        val db = seedDb(context())
+        val now = nyMillis("2027-06-15")
+        val before = allTasks(db)
+        // Pick an open task with a due date.
+        val t = before.first { it.dueAtLocal != null && !it.isDone }
+        val dueBefore = t.dueAtLocal!!
+
+        // Card 1: shift T to 2027-07-10.
+        val snap1 = applyOrThrow(
+            """{"ops":[{"verb":"reschedule","targets":[{"text":"${t.title.take(6)}"}],"dueAt":"2027-07-10T00:00:00"}]}""",
+            db,
+            now,
+        )
+
+        // Card 2: mark T done.
+        applyOrThrow(
+            """{"ops":[{"verb":"complete","targets":[{"text":"${t.title.take(6)}"}]}]}""",
+            db,
+            now + 1000,
+        )
+
+        // Undo card 1: T goes back to its pre-card-1 state (open, dueBefore).
+        runBlocking { applier(db).undo(snap1) }
+        val after = allTasks(db).first { it.id == t.id }
+        assertFalse(after.isDone)
+        assertEquals(dueBefore, after.dueAtLocal)
+    }
+
+    // ---- defect 3: undo persistence round-trip ----
+
+    @Test
+    fun undoStateSurvivesSaveRestoreRoundTrip() {
+        val db = seedDb(context())
+        val now = nyMillis("2027-06-15")
+        val before = allTasks(db)
+        val t = before.first { it.dueAtLocal != null && !it.isDone }
+
+        // Apply a reschedule, get the undo snapshot.
+        val snap = applyOrThrow(
+            """{"ops":[{"verb":"reschedule","targets":[{"text":"${t.title.take(6)}"}],"dueAt":"2027-07-10T00:00:00"}]}""",
+            db,
+            now,
+        )
+
+        // Serialize the snapshot to JSON (as the ViewModel does for persistence).
+        val payload = UndoSnapshot.toJson(snap)
+        assertTrue(payload.isNotEmpty())
+
+        // Save as a chat message and verify it round-trips through the DB.
+        val chatRepo = ChatRepository(db.chatThreadDao(), db.chatMessageDao())
+        val thread = runBlocking { chatRepo.getLatestOrCreate() }
+        val msgId = runBlocking { chatRepo.saveMessage(thread.id, "assistant", payload, now) }
+        assertTrue(msgId.isNotEmpty())
+
+        // Reload from DB and verify the payload is intact.
+        val restored = runBlocking { db.chatMessageDao().getById(msgId) }
+        assertNotNull("Message must exist in DB after save", restored)
+        assertEquals(payload, restored!!.text)
+
+        // The snapshot must deserialize back to the same data.
+        val restoredSnap = UndoSnapshot.fromJson(payload)
+        assertNotNull("Snapshot must deserialize", restoredSnap)
+        assertEquals(snap.restoreRows.size, restoredSnap!!.restoreRows.size)
+        assertEquals(snap.createdIds, restoredSnap.createdIds)
+
+        // Undo from the restored snapshot must work (field-for-field).
+        runBlocking { applier(db).undo(restoredSnap) }
+        val afterUndo = allTasks(db).first { it.id == t.id }
+        assertEquals(t.dueAtLocal, afterUndo.dueAtLocal)
     }
 }

@@ -33,8 +33,18 @@
 - Added prompt-length logging for debugging truncation issues
 - Fixed EngineConfig to pass `contextForModel(modelPath)` instead of null maxNumTokens
 
+### 2026-12-20 23:48 - BulkTaskOpsTest: 2 new tests added
+- Added `undoOfOlderCardAfterNewerOpOnSameTaskRestoresPreCardState` (defect 10)
+- Added `undoStateSurvivesSaveRestoreRoundTrip` (defect 3)
+- Both use existing test patterns (seedDb, applyOrThrow, runBlocking, assertTrue/assertEquals)
+- Result: 18 tests, 0 failures, 0 errors
+
+### 2026-12-21 00:03 - BulkTaskOpsTest: 2 more tests added
+- Added `promptFitsSmallestTierContextAt222Scale` (Part A: prompt budget at 222-task scale, 40-candidate cap)
+- Added `everyFewShotExampleParsesCleanly` (defect 9: all few-shot examples parse through real parser)
+- Result: 20 tests, 0 failures, 0 errors
+
 ### Next
-- TaskIcsFormat.kt: already fixed (UID dedup at line 409)
-- Write all required tests
+- Extract new user-facing strings from AssistantScreen.kt to strings.xml
 - Run full gradle gate
 - Commit and push
