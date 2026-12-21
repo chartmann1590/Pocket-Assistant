@@ -697,6 +697,9 @@ class AssistantViewModel @Inject constructor(
 
         // 4c defect 6: gate regexes for bulk-task intent detection.
         // Verb: word-boundary alternation with common inflections (EN + ES).
+        // Round-4d: added "events" to group noun; added "corre" (ES move verb);
+        // added "lista" (ES list verb); excluded questions/help/chat via
+        // QUESTION_PATTERN below.
         val BULK_VERB_PATTERN = Regex(
             "\\b(complete[sd]?|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
                 "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
@@ -706,14 +709,22 @@ class AssistantViewModel @Inject constructor(
                 "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
                 "|mostr[aá]?[ar]?|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)" +
                 "|termina[r]?|cancela[r]?|archiva[r]?|aplaza[r]?|tacha[r]?|posterga[r]?" +
-                "|quitar|quita|poner|pon)\\b",
+                "|quitar|quita|poner|pon|corre[r]?|lista[r]?)\\b",
             RegexOption.IGNORE_CASE
         )
         // Group: quantifier + noun (up to 3 words between) OR bare plural noun.
+        // Round-4d: added "events" and "eventos" to group nouns.
         val BULK_GROUP_PATTERN = Regex(
             "\\b(all|every|each|las|los|todas?|todos?|cada)\\b(?:\\s+\\S{1,24}){0,3}?\\s*" +
-                "\\b(tasks?|tareas?|reminders?|recordatorios?)\\b" +
-                "|\\b(tasks|tareas|reminders|recordatorios)\\b",
+                "\\b(tasks?|tareas?|reminders?|recordatorios?|events?|eventos?)\\b" +
+                "|\\b(tasks|tareas|reminders|recordatorios|events|eventos)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        // Round-4d: questions, help requests, and ordinary chat are NOT bulk.
+        // Excluded: "how do I...", "show me how...", "can you...", "I need to..."
+        val QUESTION_PATTERN = Regex(
+            "\\b(how|why|what|when|where|who|can\\s+you|could\\s+you|should\\s+I|" +
+                "show\\s+me\\s+how|I\\s+need\\s+to|I\\s+want\\s+to|tell\\s+me)\\b",
             RegexOption.IGNORE_CASE
         )
 
@@ -722,8 +733,14 @@ class AssistantViewModel @Inject constructor(
          * or bare-noun regex, and a position check that the verb precedes the group
          * cue, so "the tasks are all done" and "what tasks should I complete" stay
          * out while inflected EN/ES bulk commands pass.
+         *
+         * Round-4d: questions and help requests are explicitly excluded via
+         * QUESTION_PATTERN so "how do I add tasks?", "show me how tasks work",
+         * "can you edit tasks here?", and "I need to change how I think about
+         * tasks" do not trigger the bulk path.
          */
         fun isBulkTaskIntent(question: String): Boolean {
+            if (QUESTION_PATTERN.containsMatchIn(question)) return false
             val verbMatch = BULK_VERB_PATTERN.find(question) ?: return false
             val groupMatch = BULK_GROUP_PATTERN.find(question) ?: return false
             return verbMatch.range.first < groupMatch.range.first
@@ -1049,7 +1066,7 @@ class AssistantViewModel @Inject constructor(
         val allTasks = taskRepository.getAll()
         // Defect 1 (round-4b): create must work on an empty DB — don't bail out.
         // Only bail if there are no tasks AND the intent is not a create.
-        val allowCreate = Regex("\\b(add|create|new task|crear|agregar|añadir)\\b").containsMatchIn(question.lowercase())
+        val allowCreate = Regex("\\b(add|create|new task|crear|agregar|añadir|crea|añade)\\b").containsMatchIn(question.lowercase())
         if (allTasks.isEmpty() && !allowCreate) {
             postBulkReply(question, threadId, userCreatedAt,
                 "No tasks yet. Ask me to create one, or add a task from the home screen.")

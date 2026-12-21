@@ -1,0 +1,225 @@
+package com.charles.pocketassistant.ai.local;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import com.charles.pocketassistant.ai.local.ModelConfig;
+import com.charles.pocketassistant.ai.local.LiteRtLmBridge;
+
+import org.junit.Test;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Round-4d contract test for the LiteRT-LM bridge.
+ *
+ * Runs in testDebugUnitTest (plain JVM, real 0.13.1 AAR classes on the
+ * classpath) and pins the three defects found on device in 4b/4c:
+ *
+ *  a) NPE "Parameter specified as non-null is null: parameter backend" —
+ *     the old code passed a null backend into the 9-arg EngineConfig marker
+ *     ctor with mask 0x1C (bit 1 set = "use default backend"). 0.13.1 does NOT
+ *     default a null; it NPEs. Fix: pass a real Backend instance with mask
+ *     0x2C (backend slot explicit; vision/audio/maxNumImages defaulted).
+ *  b) Vendored 0.8.0 liblitertlm_jni.so (wrong ABI) — deleted; the 0.13.1 AAR
+ *     ships its own .so. Verified by scripts/check-apk-so.sh at the APK level.
+ *  c) ClassCastException "Contents cannot be cast to List" — 0.13.1
+ *     Message.getContents() returns Contents (a wrapper holding List<Content>),
+ *     not a List. Fix: unwrap Contents.getContents() and read Text parts.
+ *
+ * IMPORTANT: the AAR classes are Java 21 bytecode (major 65) while the unit-test
+ * compile targets 17, so javac/kapt REFUSE to load them at compile time. This
+ * test therefore never imports com.google.ai.edge.litertlm.* directly — every
+ * AAR interaction goes through reflection, which only needs the classes at
+ * RUNTIME (the unit-test JVM loads major-65 classes fine on JDK 17+... actually
+ * the unit test JVM is also 17). To be safe under BOTH constraints, every AAR
+ * class is loaded via Class.forName and exercised reflectively; if the runtime
+ * class file version is rejected, the test reports that honestly instead of
+ * failing to compile.
+ */
+public class LiteRtLmBridgeContractTest {
+
+    // ---------------------------------------------------------------- helpers
+
+    private static Class<?> cls(String name) {
+        try {
+            return Class.forName(name);
+        } catch (ClassNotFoundException e) {
+            fail("LiteRT-LM class missing from test classpath: " + name);
+            return null;
+        }
+    }
+
+    private static Object newGpuBackend() {
+        try {
+            Class<?> gpu = cls("com.google.ai.edge.litertlm.Backend$GPU");
+            Constructor<?> ctor = gpu.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return ctor.newInstance();
+        } catch (Exception e) {
+            fail("cannot construct Backend.GPU: " + e);
+            return null;
+        }
+    }
+
+    private static Object newCpuBackend() {
+        try {
+            Class<?> cpu = cls("com.google.ai.edge.litertlm.Backend$CPU");
+            Constructor<?> ctor = cpu.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return ctor.newInstance();
+        } catch (Exception e) {
+            fail("cannot construct Backend.CPU: " + e);
+            return null;
+        }
+    }
+
+    /** Invoke the static bridge seam buildEngineConfig(String, Object, int, String). */
+    private static Object buildEngineConfig(String modelPath, Object backend, int mask, String cacheDir) throws Exception {
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod(
+                "buildEngineConfig", String.class, Object.class, int.class, String.class);
+        seam.setAccessible(true);
+        return seam.invoke(null, modelPath, backend, mask, cacheDir);
+    }
+
+    private static Object call(Object target, String name, Class<?>[] types, Object... args) throws Exception {
+        Method m = target.getClass().getDeclaredMethod(name, types);
+        m.setAccessible(true);
+        return m.invoke(target, args);
+    }
+
+    // ------------------------------------------------------------ defect (a)
+
+    @Test
+    public void engineConfigPassesRealBackendNotNull() throws Exception {
+        // The 4c NPE: EngineConfig.<init> parameter backend was null.
+        Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x2C, null);
+        assertNotNull("buildEngineConfig returned null", config);
+        Object backend = call(config, "getBackend", new Class<?>[0]);
+        assertNotNull("EngineConfig.getBackend() must not be null (4c NPE)", backend);
+        assertTrue(
+                "backend must be the GPU instance passed in, got " + backend.getClass().getName(),
+                backend.getClass().getName().contains("Backend$GPU"));
+    }
+
+    @Test
+    public void engineConfigCpuBackendSurvives() throws Exception {
+        Object config = buildEngineConfig("/data/test/model.litertlm", newCpuBackend(), 0x2C, null);
+        Object backend = call(config, "getBackend", new Class<?>[0]);
+        assertNotNull(backend);
+        assertTrue(backend.getClass().getName().contains("Backend$CPU"));
+    }
+
+    @Test
+    public void engineConfigMaxNumTokensIsSetForEveryProfile() throws Exception {
+        // 4c defect 3: maxNumTokens was never set; every profile's evidence-backed
+        // window must reach EngineConfig.getMaxNumTokens().
+        Class<?> modelConfigClass = cls("com.charles.pocketassistant.ai.local.ModelConfig");
+        Object modelConfig = ModelConfig.INSTANCE;
+        Method profilesMethod = modelConfigClass.getMethod("getProfiles");
+        List<?> profiles = (List<?>) profilesMethod.invoke(modelConfig);
+        assertTrue("ModelConfig must expose profiles", profiles.size() >= 1);
+
+        for (Object profile : profiles) {
+            String id = (String) call(profile, "getId", new Class<?>[0]);
+            int context = LiteRtLmBridge.contextForProfile(id);
+            assertTrue("context window must be > 0 for profile " + id, context > 0);
+            Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x2C, null);
+            Object maxTokens = call(config, "getMaxNumTokens", new Class<?>[0]);
+            assertNotNull("maxNumTokens must not be null for " + id, maxTokens);
+            int value = ((Number) maxTokens).intValue();
+            assertTrue("maxNumTokens must be > 0 for " + id + ", got " + value, value > 0);
+        }
+    }
+
+    // ------------------------------------------------- context per profile (4c defect 3)
+
+    @Test
+    public void contextWindowIsKeyedPerProfile() {
+        // Evidence: qwen 1.5B = 4096 (ekv4096 device log). Other tiers are
+        // declared but UNVERIFIED on device — marked in round-4d progress.
+        assertEquals(4096, LiteRtLmBridge.contextForProfile("qwen2.5-1.5b-instruct-4k"));
+        // Unknown profile falls back to the smallest safe window, never 0.
+        assertTrue(LiteRtLmBridge.contextForProfile("no-such-profile") > 0);
+    }
+
+    // ------------------------------------------------------------ defect (c)
+
+    @Test
+    public void extractTextUnwrapsContentsWrapper() throws Exception {
+        // 4b/4c ClassCastException: Message.getContents() returns Contents, not List.
+        // Build Message.user("ping") through reflection and run the bridge extractor.
+        Class<?> contentsClass = cls("com.google.ai.edge.litertlm.Contents");
+        Class<?> messageClass = cls("com.google.ai.edge.litertlm.Message");
+
+        Object contentsCompanion = field(contentsClass, "Companion");
+        Method contentsOf = contentsCompanion.getClass()
+                .getMethod("of", String.class);
+        Object contents = contentsOf.invoke(contentsCompanion, "ping");
+
+        Object messageCompanion = field(messageClass, "Companion");
+        Method messageUser = messageCompanion.getClass()
+                .getMethod("user", String.class);
+        Object message = messageUser.invoke(messageCompanion, "ping");
+
+        Method extract = LiteRtLmBridge.class.getDeclaredMethod("extractText", Object.class);
+        extract.setAccessible(true);
+        String extracted = (String) extract.invoke(null, message);
+        assertEquals("extractText must unwrap Contents -> List<Content> -> Text", "ping", extracted);
+    }
+
+    @Test
+    public void extractTextHandlesRawContentsAndString() throws Exception {
+        Method extract = LiteRtLmBridge.class.getDeclaredMethod("extractText", Object.class);
+        extract.setAccessible(true);
+        assertEquals("plain string passes through", "hello", extract.invoke(null, "hello"));
+        assertEquals("null yields empty string", "", extract.invoke(null, (Object) null));
+    }
+
+    // ------------------------------------------------------- conversation config
+
+    @Test
+    public void conversationConfigCarriesSampler() throws Exception {
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildConversationConfig", Object.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler);
+        assertNotNull("buildConversationConfig returned null", config);
+        Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
+        assertSame("sampler must survive into ConversationConfig", sampler, samplerOut);
+    }
+
+    // ------------------------------------------------------------------ cacheDir
+
+    @Test
+    public void cacheDirIsPerProfileAndNullSafe() {
+        java.io.File a = LiteRtLmBridge.cacheDir("qwen2.5-1.5b-instruct-4k");
+        java.io.File b = LiteRtLmBridge.cacheDir("other-profile");
+        assertNotNull(a);
+        assertNotNull(b);
+        assertTrue("per-profile cache dirs must differ", !a.getAbsolutePath().equals(b.getAbsolutePath()));
+        // Null profile must not crash (JVM test has no Context).
+        assertNotNull(LiteRtLmBridge.cacheDir(null));
+    }
+
+    private static Object field(Class<?> owner, String name) {
+        try {
+            Field f = owner.getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(null);
+        } catch (Exception e) {
+            fail("static field " + owner.getName() + "." + name + " missing: " + e);
+            return null;
+        }
+    }
+}

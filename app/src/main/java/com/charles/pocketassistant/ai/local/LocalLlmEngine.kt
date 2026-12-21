@@ -17,8 +17,43 @@ class LocalLlmEngine @Inject constructor(
     private val parser: AiJsonParser,
     private val liteRtLmBridge: LiteRtLmBridge
 ) {
-    private companion object {
-        const val TAG = "LocalLlmEngine"
+    companion object {
+        private const val TAG = "LocalLlmEngine"
+
+        /**
+         * Sanity checkers for the self-test diagnostic. @JvmStatic so the plain-JVM
+         * unit test (SelfTestSanityTest) can call them without an engine instance.
+         *
+         * The critical contract: the 4b device returned the canned greeting
+         * "你好！有什么我可以帮你的吗？" for EVERY prompt. Any checker that passes
+         * that string is useless, so all three explicitly reject it.
+         */
+        @JvmStatic
+        fun sanityCheckReady(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val trimmed = raw.trim()
+            // Reject the canned greeting shapes explicitly.
+            if (trimmed.contains("你好") || trimmed.contains("有什么我可以帮你的吗")) return false
+            return Regex("(?i)^READY\\b").containsMatchIn(trimmed)
+        }
+
+        @JvmStatic
+        fun sanityCheckNumber(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val trimmed = raw.trim()
+            if (trimmed.contains("你好") || trimmed.contains("有什么我可以帮你的吗")) return false
+            // Accept "4", "4.", "The answer is 4" — any standalone 4.
+            return Regex("(?<![0-9])4(?![0-9])").containsMatchIn(trimmed)
+        }
+
+        @JvmStatic
+        fun sanityCheckJson(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val trimmed = raw.trim()
+            if (trimmed.contains("你好") || trimmed.contains("有什么我可以帮你的吗")) return false
+            // Must start with { and end with } — a JSON object, not [1,2,3] or text.
+            return trimmed.startsWith("{") && trimmed.endsWith("}")
+        }
     }
 
     fun isAvailable(): Boolean = localModelManager.isModelInstalled()
@@ -138,23 +173,134 @@ class LocalLlmEngine @Inject constructor(
         return Result.success(cleaned)
     }
 
+    /**
+     * Round-4d: three-prompt self-test diagnostic, run from Settings.
+     *
+     * Each prompt gets a fresh conversation (bridge.generate already creates one
+     * per call), a sanity check on the raw output, and a grep-able log line with
+     * backend / profile / context / prompt length / raw output / elapsed.
+     * If the GPU attempt fails or every sanity check fails, the CPU backend is
+     * probed automatically. The greeting shape "你好！有什么我可以帮你的吗？"
+     * (the exact 4b device output for EVERY prompt) MUST fail the checks — that
+     * is what proves the model is not actually reasoning.
+     *
+     * Returns a readable Settings message; raw exceptions go to logcat only.
+     */
     suspend fun selfTest(): String {
         if (!isAvailable()) {
             return "Local model is not installed."
         }
         val modelPath = localModelManager.modelFile().absolutePath
-        val prompt = "Reply with one short line that starts with READY and confirms you can answer locally."
-        val output = runPrompt(modelPath, prompt).getOrElse { error ->
-            Log.e(TAG, "Local model self-test failed", error)
-            return readableFailure(error)
+        val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+        val contextWindow = LiteRtLmBridge.contextForProfile(profileId)
+        val prompts = listOf(
+            SelfTestPrompt(
+                id = "ready",
+                prompt = "Reply with exactly: READY",
+                check = { raw -> sanityCheckReady(raw) }
+            ),
+            SelfTestPrompt(
+                id = "number",
+                prompt = "What is 2 plus 2? Answer with just the number.",
+                check = { raw -> sanityCheckNumber(raw) }
+            ),
+            SelfTestPrompt(
+                id = "json",
+                prompt = "Reply with exactly this JSON: {\"ok\":true}",
+                check = { raw -> sanityCheckJson(raw) }
+            )
+        )
+
+        // Pass 1: try the bridge's default backend (GPU first, CPU fallback is
+        // inside the bridge; but if the model answers with the canned greeting
+        // the checks fail — that is the failure we must convict).
+        var results = runSelfTestPass(modelPath, profileId, prompts)
+        var backendUsed = liteRtLmBridge.currentBackend().ifBlank { "unknown" }
+        var failedChecks = results.count { !it.passed }
+
+        // GPU failure or all checks failed -> auto-probe CPU explicitly.
+        if (backendUsed.contains("GPU") && failedChecks > 0) {
+            Log.w(TAG, "Self-test GPU pass failed ($failedChecks/${prompts.size}); probing CPU")
+            val cpuResults = runSelfTestPass(modelPath, profileId, prompts, forceBackend = "CPU")
+            backendUsed = "CPU"
+            results = cpuResults
+            failedChecks = results.count { !it.passed }
         }
-        val cleanedOutput = cleanModelOutput(output)
-        val backend = liteRtLmBridge.currentBackend().ifBlank { "unknown backend" }
-        return if (cleanedOutput.isBlank()) {
-            "Local model self-test failed: the runtime returned an empty response."
+
+        val passed = results.filter { it.passed }
+        val summary = StringBuilder()
+        summary.append("Self-test on $backendUsed")
+        if (contextWindow > 0) summary.append(" (context $contextWindow)")
+        summary.append(": ")
+        if (failedChecks == 0) {
+            summary.append("all ${results.size} prompts passed")
         } else {
-            "Local model OK on $backend: $cleanedOutput"
+            summary.append("${passed.size}/${results.size} passed")
         }
+        if (failedChecks > 0) {
+            val failing = results.filter { !it.passed }.joinToString("; ") {
+                "${it.id} -> \"${it.rawOutput.take(60)}\""
+            }
+            summary.append(". Failing: $failing")
+        }
+        Log.i(TAG, "Self-test summary: $summary (backend=$backendUsed context=$contextWindow)")
+        return summary.toString()
+    }
+
+    private data class SelfTestPrompt(
+        val id: String,
+        val prompt: String,
+        val check: (String) -> Boolean
+    )
+
+    private data class SelfTestResult(
+        val id: String,
+        val prompt: String,
+        val rawOutput: String,
+        val passed: Boolean,
+        val elapsedMs: Long
+    )
+
+    /**
+     * One pass of the self-test: every prompt gets a FRESH conversation
+     * (bridge.generate creates one per call, so state cannot leak between the
+     * three probes — the 4b "greeting for everything" failure mode is exactly a
+     * state/role problem). If [forceBackend] is set, only that backend is
+     * tried.
+     */
+    private suspend fun runSelfTestPass(
+        modelPath: String,
+        profileId: String?,
+        prompts: List<SelfTestPrompt>,
+        forceBackend: String? = null
+    ): List<SelfTestResult> {
+        val tag = "LocalLlmSelfTest"
+        val results = mutableListOf<SelfTestResult>()
+        for (spec in prompts) {
+            val startedAt = System.currentTimeMillis()
+            val outcome = runCatching {
+                if (forceBackend != null) {
+                    liteRtLmBridge.generate(modelPath, spec.prompt, profileId, forceBackend)
+                } else {
+                    liteRtLmBridge.generate(modelPath, spec.prompt, profileId)
+                }
+            }
+            val raw = outcome.getOrNull().orEmpty()
+            val elapsed = System.currentTimeMillis() - startedAt
+            val passed = outcome.isSuccess && spec.check(cleanModelOutput(raw))
+            val backend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+            // Grep-able single line per prompt: tag, backend, profile, prompt, raw output, verdict.
+            Log.i(
+                tag,
+                "prompt=${spec.id} backend=$backend profile=$profileId " +
+                    "context=${LiteRtLmBridge.contextForProfile(profileId)} " +
+                    "promptLength=${spec.prompt.length} raw=\"${raw.replace("\n", " ").take(120)}\" " +
+                    "elapsedMs=$elapsed passed=$passed"
+            )
+            outcome.exceptionOrNull()?.let { Log.e(tag, "prompt=${spec.id} failed", it) }
+            results += SelfTestResult(spec.id, spec.prompt, raw, passed, elapsed)
+        }
+        return results
     }
 
     /**
