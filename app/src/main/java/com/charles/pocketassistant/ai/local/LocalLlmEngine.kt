@@ -174,15 +174,22 @@ class LocalLlmEngine @Inject constructor(
     }
 
     /**
-     * Round-4d: three-prompt self-test diagnostic, run from Settings.
+     * Round-4h: diagnostic matrix self-test, run from Settings.
      *
-     * Each prompt gets a fresh conversation (bridge.generate already creates one
-     * per call), a sanity check on the raw output, and a grep-able log line with
-     * backend / profile / context / prompt length / raw output / elapsed.
-     * If the GPU attempt fails or every sanity check fails, the CPU backend is
-     * probed automatically. The greeting shape "你好！有什么我可以帮你的吗？"
-     * (the exact 4b device output for EVERY prompt) MUST fail the checks — that
-     * is what proves the model is not actually reasoning.
+     * Routes isolate the suspected causes of the 4b "canned greeting for every
+     * prompt" failure:
+     *  - Route A: official pattern (systemInstruction in ConversationConfig) on GPU
+     *  - Route B: official pattern on CPU (pin backend)
+     *  - Route C: fully default config (createConversation$default) on default backend order
+     *  - Route D: current legacy route (null systemInstruction), comparison only
+     *
+     * Short-circuit: run A first; on full pass return immediately (healthy fast path).
+     * Else run B, C, then D only if A/B/C did not fully pass. Each route resets the
+     * engine to start from a clean state.
+     *
+     * Every summary line reports currentBackend() (what actually ran), not the
+     * requested backend. Summary contains "Local model OK" when at least one route
+     * fully passes (androidTest GemmaLocalModelEngineTest expects this string).
      *
      * Returns a readable Settings message; raw exceptions go to logcat only.
      */
@@ -211,41 +218,47 @@ class LocalLlmEngine @Inject constructor(
             )
         )
 
-        // Pass 1: try the bridge's default backend (GPU first, CPU fallback is
-        // inside the bridge; but if the model answers with the canned greeting
-        // the checks fail — that is the failure we must convict).
-        var results = runSelfTestPass(modelPath, profileId, prompts)
-        var backendUsed = liteRtLmBridge.currentBackend().ifBlank { "unknown" }
-        var failedChecks = results.count { !it.passed }
+        val routeResults = mutableListOf<RouteResult>()
 
-        // GPU failure or all checks failed -> auto-probe CPU explicitly.
-        if (backendUsed.contains("GPU") && failedChecks > 0) {
-            Log.w(TAG, "Self-test GPU pass failed ($failedChecks/${prompts.size}); probing CPU")
-            val cpuResults = runSelfTestPass(modelPath, profileId, prompts, forceBackend = "CPU")
-            backendUsed = "CPU"
-            results = cpuResults
-            failedChecks = results.count { !it.passed }
+        // Route A: official pattern on GPU. Short-circuit on full pass.
+        Log.i("LocalLlmSelfTest", "=== Route A: official pattern GPU ===")
+        val aResults = runSelfTestRoute("A", modelPath, profileId, prompts, backendName = "GPU")
+        routeResults += RouteResult("A", "official", "GPU", aResults)
+        if (aResults.all { it.passed }) {
+            return summarizeRoutes(routeResults, contextWindow, "A")
         }
 
-        val passed = results.filter { it.passed }
-        val summary = StringBuilder()
-        summary.append("Self-test on $backendUsed")
-        if (contextWindow > 0) summary.append(" (context $contextWindow)")
-        summary.append(": ")
-        if (failedChecks == 0) {
-            summary.append("all ${results.size} prompts passed")
-        } else {
-            summary.append("${passed.size}/${results.size} passed")
+        // Route B: official pattern on CPU. Short-circuit on full pass.
+        Log.i("LocalLlmSelfTest", "=== Route B: official pattern CPU ===")
+        val bResults = runSelfTestRoute("B", modelPath, profileId, prompts, backendName = "CPU")
+        routeResults += RouteResult("B", "official", "CPU", bResults)
+        if (bResults.all { it.passed }) {
+            return summarizeRoutes(routeResults, contextWindow, "B")
         }
-        if (failedChecks > 0) {
-            val failing = results.filter { !it.passed }.joinToString("; ") {
-                "${it.id} -> \"${it.rawOutput.take(60)}\""
-            }
-            summary.append(". Failing: $failing")
+
+        // Route C: fully default config on default backend order. Short-circuit on full pass.
+        Log.i("LocalLlmSelfTest", "=== Route C: default config, default backend ===")
+        val cResults = runSelfTestRoute("C", modelPath, profileId, prompts, backendName = null, useDefaultConfig = true)
+        routeResults += RouteResult("C", "default", "default", cResults)
+        if (cResults.all { it.passed }) {
+            return summarizeRoutes(routeResults, contextWindow, "C")
         }
-        Log.i(TAG, "Self-test summary: $summary (backend=$backendUsed context=$contextWindow)")
-        return summary.toString()
+
+        // Route D: legacy route (null systemInstruction), comparison only.
+        // Run only if A/B/C did not fully pass.
+        Log.i("LocalLlmSelfTest", "=== Route D: legacy route, default backend ===")
+        val dResults = runSelfTestRoute("D", modelPath, profileId, prompts, backendName = null, useLegacyRoute = true)
+        routeResults += RouteResult("D", "legacy", "default", dResults)
+
+        return summarizeRoutes(routeResults, contextWindow, null)
     }
+
+    private data class RouteResult(
+        val routeId: String,
+        val pattern: String,
+        val backend: String,
+        val results: List<SelfTestResult>
+    )
 
     private data class SelfTestPrompt(
         val id: String,
@@ -262,45 +275,103 @@ class LocalLlmEngine @Inject constructor(
     )
 
     /**
-     * One pass of the self-test: every prompt gets a FRESH conversation
+     * Run one self-test route: every prompt gets a FRESH conversation
      * (bridge.generate creates one per call, so state cannot leak between the
      * three probes — the 4b "greeting for everything" failure mode is exactly a
-     * state/role problem). If [forceBackend] is set, only that backend is
-     * tried.
+     * state/role problem).
+     *
+     * [backendName] pins the backend ("GPU"/"CPU") or null for default order.
+     * [useDefaultConfig] uses generateDefault (fully default ConversationConfig).
+     * [useLegacyRoute] uses the legacy generate() (null systemInstruction).
      */
-    private suspend fun runSelfTestPass(
+    private suspend fun runSelfTestRoute(
+        routeId: String,
         modelPath: String,
         profileId: String?,
         prompts: List<SelfTestPrompt>,
-        forceBackend: String? = null
+        backendName: String?,
+        useDefaultConfig: Boolean = false,
+        useLegacyRoute: Boolean = false
     ): List<SelfTestResult> {
         val tag = "LocalLlmSelfTest"
+        // Reset engine to start from clean state (ensures backend switch actually happens).
+        liteRtLmBridge.resetEngine()
         val results = mutableListOf<SelfTestResult>()
         for (spec in prompts) {
             val startedAt = System.currentTimeMillis()
             val outcome = runCatching {
-                if (forceBackend != null) {
-                    liteRtLmBridge.generate(modelPath, spec.prompt, profileId, forceBackend)
-                } else {
-                    liteRtLmBridge.generate(modelPath, spec.prompt, profileId)
+                when {
+                    useDefaultConfig -> liteRtLmBridge.generateDefault(modelPath, spec.prompt, profileId, backendName)
+                    useLegacyRoute -> liteRtLmBridge.generate(modelPath, spec.prompt, profileId, backendName)
+                    else -> liteRtLmBridge.generateOfficial(modelPath, spec.prompt, profileId, backendName)
                 }
             }
             val raw = outcome.getOrNull().orEmpty()
             val elapsed = System.currentTimeMillis() - startedAt
             val passed = outcome.isSuccess && spec.check(cleanModelOutput(raw))
             val backend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
-            // Grep-able single line per prompt: tag, backend, profile, prompt, raw output, verdict.
+            // Grep-able single line per prompt: route, tag, backend, profile, prompt, raw output, verdict.
             Log.i(
                 tag,
-                "prompt=${spec.id} backend=$backend profile=$profileId " +
+                "route=$routeId prompt=${spec.id} backend=$backend profile=$profileId " +
                     "context=${LiteRtLmBridge.contextForProfile(profileId)} " +
                     "promptLength=${spec.prompt.length} raw=\"${raw.replace("\n", " ").take(120)}\" " +
                     "elapsedMs=$elapsed passed=$passed"
             )
-            outcome.exceptionOrNull()?.let { Log.e(tag, "prompt=${spec.id} failed", it) }
+            outcome.exceptionOrNull()?.let { Log.e(tag, "route=$routeId prompt=${spec.id} failed", it) }
             results += SelfTestResult(spec.id, spec.prompt, raw, passed, elapsed)
         }
         return results
+    }
+
+    /**
+     * Summarize the routes. On at least one full pass, return "Local model OK"
+     * (androidTest expects this). Otherwise report failure with full matrix details.
+     *
+     * [passingRoute] is the route that fully passed (for short-circuit cases).
+     */
+    private fun summarizeRoutes(
+        routes: List<RouteResult>,
+        contextWindow: Int,
+        passingRoute: String?
+    ): String {
+        val summary = StringBuilder()
+
+        if (passingRoute != null) {
+            // At least one route fully passed — healthy fast path.
+            val route = routes.first { it.routeId == passingRoute }
+            summary.append("Local model OK")
+            summary.append(" (route $passingRoute: ${route.pattern} on ${route.backend})")
+            if (contextWindow > 0) summary.append(", context $contextWindow")
+            summary.append(": all ${route.results.size} prompts passed")
+        } else {
+            // No route fully passed — report failure with full matrix.
+            summary.append("Local model FAILED")
+            val passingRoutes = routes.filter { it.results.all { r -> r.passed } }
+            if (passingRoutes.isNotEmpty()) {
+                // This shouldn't happen with short-circuit logic, but be defensive.
+                val firstPassing = passingRoutes.first()
+                summary.append(" (route ${firstPassing.routeId} passed unexpectedly)")
+            } else {
+                summary.append(" (no route fully passed)")
+            }
+            if (contextWindow > 0) summary.append(", context $contextWindow")
+            summary.append(". Matrix:")
+            for (route in routes) {
+                val passed = route.results.count { it.passed }
+                summary.append(" ${route.routeId}=${route.pattern}/${route.backend}: $passed/${route.results.size}")
+                val failing = route.results.filter { !it.passed }
+                if (failing.isNotEmpty()) {
+                    val details = failing.joinToString("; ") {
+                        "${it.id} -> \"${it.rawOutput.take(60)}\""
+                    }
+                    summary.append(" failing: $details")
+                }
+            }
+        }
+
+        Log.i(TAG, "Self-test summary: $summary")
+        return summary.toString()
     }
 
     /**
@@ -328,7 +399,14 @@ class LocalLlmEngine @Inject constructor(
             // Round-4c: the bridge needs the selected profile id to size the context
             // window. All profiles share one filename, so the path alone cannot tell them apart.
             val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
-            liteRtLmBridge.generate(modelPath, prompt, profileId)
+            // Round-4h: switch to generateOfficial (official pattern with systemInstruction).
+            // Fall back to legacy generate() if the official pattern fails.
+            runCatching {
+                liteRtLmBridge.generateOfficial(modelPath, prompt, profileId, null)
+            }.getOrElse { officialError ->
+                Log.w(TAG, "Official pattern failed, falling back to legacy", officialError)
+                liteRtLmBridge.generate(modelPath, prompt, profileId)
+            }
         }
     }
 
