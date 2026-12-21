@@ -2,6 +2,7 @@ package com.charles.pocketassistant.ai.local;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -197,6 +198,131 @@ public class LiteRtLmBridgeContractTest {
         assertNotNull("buildConversationConfig returned null", config);
         Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
         assertSame("sampler must survive into ConversationConfig", sampler, samplerOut);
+    }
+
+    // ------------------------------------------------- official pattern (round-4h)
+
+    @Test
+    public void officialConversationConfigCarriesSystemInstructionAndSampler() throws Exception {
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler);
+        assertNotNull("buildOfficialConversationConfig returned null", config);
+        // System instruction must survive (not defaulted to null).
+        Object systemInstruction = call(config, "getSystemInstruction", new Class<?>[0]);
+        assertNotNull("official config must carry systemInstruction", systemInstruction);
+        // Sampler must survive.
+        Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
+        assertSame("sampler must survive into official ConversationConfig", sampler, samplerOut);
+        // Initial messages must be empty (defaulted).
+        Object initialMessages = call(config, "getInitialMessages", new Class<?>[0]);
+        assertTrue("initialMessages must be empty", ((List<?>) initialMessages).isEmpty());
+    }
+
+    @Test
+    public void officialConversationConfigWithNullSamplerDoesNotNPE() throws Exception {
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class);
+        seam.setAccessible(true);
+        Object config = seam.invoke(null, (Object) null);
+        assertNotNull("buildOfficialConversationConfig with null sampler must not NPE", config);
+        Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
+        assertNull("sampler is null when passed null (verified live in Probe3)", samplerOut);
+    }
+
+    // ---------------------------------------------------------- describeMessage
+
+    @Test
+    public void describeMessageShowsRoleAndText() throws Exception {
+        Class<?> contentsClass = cls("com.google.ai.edge.litertlm.Contents");
+        Class<?> messageClass = cls("com.google.ai.edge.litertlm.Message");
+        Object messageCompanion = field(messageClass, "Companion");
+        Method messageUser = messageCompanion.getClass().getMethod("user", String.class);
+        Object message = messageUser.invoke(messageCompanion, "ping");
+
+        Method describe = LiteRtLmBridge.class.getDeclaredMethod("describeMessage", Object.class);
+        describe.setAccessible(true);
+        String desc = (String) describe.invoke(null, message);
+        assertTrue("describeMessage must include role: " + desc, desc.contains("role="));
+        assertTrue("describeMessage must include text: " + desc, desc.contains("ping"));
+    }
+
+    @Test
+    public void describeMessageHandlesNull() throws Exception {
+        Method describe = LiteRtLmBridge.class.getDeclaredMethod("describeMessage", Object.class);
+        describe.setAccessible(true);
+        String desc = (String) describe.invoke(null, (Object) null);
+        assertTrue("describeMessage(null) must not throw: " + desc, desc.contains("null"));
+    }
+
+    // ------------------------------------------------------------ needsReload
+
+    @Test
+    public void needsReloadReturnsTrueWhenNoEngineLoaded() throws Exception {
+        Method needsReload = LiteRtLmBridge.class.getDeclaredMethod("needsReload",
+                String.class, String.class, String.class, String.class);
+        needsReload.setAccessible(true);
+        assertTrue("no engine loaded => reload", (Boolean) needsReload.invoke(null, null, "model|profile", null, null));
+        assertTrue("no engine key => reload", (Boolean) needsReload.invoke(null, "model|profile", null, null, null));
+    }
+
+    @Test
+    public void needsReloadReturnsTrueWhenEngineKeyChanges() throws Exception {
+        Method needsReload = LiteRtLmBridge.class.getDeclaredMethod("needsReload",
+                String.class, String.class, String.class, String.class);
+        needsReload.setAccessible(true);
+        assertTrue("engine key changed => reload",
+                (Boolean) needsReload.invoke(null, "old|profile", "new|profile", null, null));
+    }
+
+    @Test
+    public void needsReloadReturnsTrueWhenPinnedBackendDiffers() throws Exception {
+        Method needsReload = LiteRtLmBridge.class.getDeclaredMethod("needsReload",
+                String.class, String.class, String.class, String.class);
+        needsReload.setAccessible(true);
+        assertTrue("pinned CPU when GPU loaded => reload",
+                (Boolean) needsReload.invoke(null, "model|profile", "model|profile", "CPU", "GPU"));
+        assertTrue("pinned GPU when CPU loaded => reload",
+                (Boolean) needsReload.invoke(null, "model|profile", "model|profile", "GPU", "CPU"));
+    }
+
+    @Test
+    public void needsReloadReturnsFalseWhenSameBackendAndKey() throws Exception {
+        Method needsReload = LiteRtLmBridge.class.getDeclaredMethod("needsReload",
+                String.class, String.class, String.class, String.class);
+        needsReload.setAccessible(true);
+        assertTrue("same key, same backend, no pin => no reload",
+                !(Boolean) needsReload.invoke(null, "model|profile", "model|profile", null, "GPU"));
+        assertTrue("same key, pinned CPU matches loaded CPU => no reload",
+                !(Boolean) needsReload.invoke(null, "model|profile", "model|profile", "CPU", "CPU"));
+    }
+
+    // ---------------------------------------------- reflection seam existence
+
+    @Test
+    public void engineHasCreateConversationDefaultMethod() throws Exception {
+        Class<?> engineClass = cls("com.google.ai.edge.litertlm.Engine");
+        Method createConversationDefault = engineClass.getMethod("createConversation$default",
+                engineClass, cls("com.google.ai.edge.litertlm.ConversationConfig"), int.class, Object.class);
+        assertNotNull("Engine.createConversation$default must exist", createConversationDefault);
+    }
+
+    @Test
+    public void conversationHasSendMessageStringOverload() throws Exception {
+        Class<?> conversationClass = cls("com.google.ai.edge.litertlm.Conversation");
+        Method sendMessageDefault = conversationClass.getMethod("sendMessage$default",
+                conversationClass, String.class, java.util.Map.class, int.class, Object.class);
+        assertNotNull("Conversation.sendMessage$default(String overload) must exist", sendMessageDefault);
+    }
+
+    @Test
+    public void conversationConfigHasGetSystemInstruction() throws Exception {
+        Class<?> configClass = cls("com.google.ai.edge.litertlm.ConversationConfig");
+        Method getSystemInstruction = configClass.getMethod("getSystemInstruction");
+        assertNotNull("ConversationConfig.getSystemInstruction() must exist", getSystemInstruction);
     }
 
     // ------------------------------------------------------------------ cacheDir
