@@ -85,6 +85,13 @@ public final class LiteRtLmBridge implements AutoCloseable {
     // other bit set => 0b11110111 = 0xF7 (bit 3 clear so the sampler value is used).
     private static final int CONVERSATION_CONFIG_MASK = 0xF7;
 
+    // Official pattern (0.13.1, verified live): systemInstruction + sampler provided,
+    // all other fields defaulted. Derived: 0xF7 & ~0x01 & ~0x08 = 0xF6.
+    // Bit 0 clear = systemInstruction provided (not defaulted).
+    // Bit 3 clear = sampler provided (not defaulted).
+    // All other bits set = fields use their defaults.
+    private static final int OFFICIAL_CONVERSATION_CONFIG_MASK = 0xF6;
+
     private final Context appContext;
     private final Object lock = new Object();
 
@@ -125,6 +132,8 @@ public final class LiteRtLmBridge implements AutoCloseable {
                     .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
                     .invoke(engine, conversationConfig);
                 Object message = buildUserMessage(prompt);
+                // Round-4h read-back evidence: log role+text BEFORE sending.
+                Log.i(TAG, "Sending " + describeMessage(message));
                 // sendMessage$default(conversation, message, null, 2, null):
                 // mask bit 1 set => options Map parameter uses its default.
                 Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
@@ -166,6 +175,8 @@ public final class LiteRtLmBridge implements AutoCloseable {
                     .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
                     .invoke(engine, conversationConfig);
                 Object message = buildUserMessage(prompt);
+                // Round-4h read-back evidence: log role+text BEFORE sending.
+                Log.i(TAG, "Sending " + describeMessage(message));
                 Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
                 Method sendMessageDefault = conversationClass.getMethod(
                     "sendMessage$default",
@@ -193,6 +204,49 @@ public final class LiteRtLmBridge implements AutoCloseable {
     public String currentBackend() {
         synchronized (lock) {
             return loadedBackend == null ? "" : loadedBackend;
+        }
+    }
+
+    /**
+     * Decision function: should the engine be evicted and reloaded?
+     *
+     * Returns true if:
+     *  - no engine is loaded, OR
+     *  - the engine key (model+profile) changed, OR
+     *  - a pinned backend was requested and it differs from loadedBackend.
+     *
+     * This fixes the CPU probe defect where requesting CPU backend after GPU
+     * was loaded returned the cached GPU engine without eviction.
+     *
+     * Static pure function for contract tests (no instance state needed).
+     */
+    static boolean needsReload(@Nullable String loadedEngineKey, @Nullable String engineKey,
+            @Nullable String pinnedBackend, @Nullable String loadedBackend) {
+        // No engine loaded yet.
+        if (loadedEngineKey == null || engineKey == null) {
+            return true;
+        }
+        // Engine key changed (different model or profile).
+        if (!loadedEngineKey.equals(engineKey)) {
+            return true;
+        }
+        // Pinned backend requested and differs from what's loaded.
+        if (pinnedBackend != null && loadedBackend != null && !pinnedBackend.equals(loadedBackend)) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Reset the engine to a clean state (close it, clear all loaded state).
+     *
+     * Used by self-test Routes B, C, D to force fresh engine initialization
+     * for each diagnostic route. This ensures route isolation: each route
+     * starts with no engine loaded, proving the backend switch actually happens.
+     */
+    public void resetEngine() {
+        synchronized (lock) {
+            closeLocked();
         }
     }
 
@@ -284,7 +338,11 @@ public final class LiteRtLmBridge implements AutoCloseable {
     private void ensureEngineLocked(@NonNull String modelPath, @Nullable String profileId,
             @Nullable String pinnedBackend) throws Exception {
         String engineKey = modelPath + "|" + (profileId == null ? "" : profileId);
-        if (engine != null && engineKey.equals(loadedEngineKey) && isInitialized(engine)) {
+        // Round-4h fix: the old cache-key check ignored pinnedBackend, so a CPU probe
+        // after GPU was loaded silently reused the GPU engine. needsReload() now
+        // evicts when the pinned backend differs from the loaded one.
+        if (!needsReload(loadedEngineKey, engineKey, pinnedBackend, loadedBackend)
+                && engine != null && isInitialized(engine)) {
             return;
         }
         closeLocked();
@@ -410,6 +468,187 @@ public final class LiteRtLmBridge implements AutoCloseable {
         return Class.forName(MESSAGE_COMPANION_CLASS)
             .getMethod("user", String.class)
             .invoke(companion, prompt);
+    }
+
+    /**
+     * Builds the OFFICIAL ConversationConfig (Google's documented pattern):
+     * systemInstruction + sampler provided, everything else defaulted.
+     *
+     * Mask 0xF6 = 0xF7 & ~0x01 & ~0x08:
+     *  - bit 0 CLEAR => systemInstruction (slot 0) uses the passed value
+     *  - bit 3 CLEAR => samplerConfig (slot 3) uses the passed value
+     *  - all other bits set => those fields use their defaults
+     *
+     * The legacy buildConversationConfig() passed systemInstruction=null with
+     * bit 0 SET (defaulted), which 0.13.1 templates mis-parse into a canned
+     * greeting — the suspected root cause of the self-test failure.
+     *
+     * Static seam for contract tests.
+     */
+    @Nullable
+    static Object buildOfficialConversationConfig(@Nullable Object samplerConfig) throws Exception {
+        Class<?> conversationConfigClass = Class.forName(CONVERSATION_CONFIG_CLASS);
+        Class<?> markerClass = Class.forName(DEFAULT_CONSTRUCTOR_MARKER_CLASS);
+        Constructor<?> ctor = conversationConfigClass.getConstructor(
+            Class.forName(CONTENTS_CLASS),
+            List.class,
+            List.class,
+            Class.forName(SAMPLER_CONFIG_CLASS),
+            boolean.class,
+            List.class,
+            java.util.Map.class,
+            Class.forName("com.google.ai.edge.litertlm.LoraConfig"),
+            int.class,
+            markerClass
+        );
+        // Contents.of(String) lives on Contents.Companion (not @JvmStatic):
+        // companion field -> of(String) method. Verified via javap + live probe.
+        Object contentsCompanion = Class.forName(CONTENTS_CLASS).getField("Companion").get(null);
+        Object systemInstruction = contentsCompanion.getClass()
+            .getMethod("of", String.class)
+            .invoke(contentsCompanion, "You are a helpful assistant.");
+        return ctor.newInstance(
+            systemInstruction, // slot 0: provided (bit 0 clear)
+            null, // initialMessages defaults (bit 1 set)
+            null, // tools defaults (bit 2 set)
+            samplerConfig, // slot 3: provided (bit 3 clear); null is safe (no NPE, verified)
+            false, // automaticToolCalling (bit 4 set => default; value ignored)
+            null, // channels defaults (bit 5 set)
+            null, // extraContext defaults (bit 6 set)
+            null, // lora defaults (bit 7 set)
+            OFFICIAL_CONVERSATION_CONFIG_MASK,
+            null
+        );
+    }
+
+    /**
+     * Describes a Message for pre-send read-back evidence:
+     * role=<getRole> text="<extractText(getContents)>".
+     *
+     * Null-safe and failure-safe: never throws, used only for logging.
+     * Static seam for contract tests.
+     */
+    @NonNull
+    static String describeMessage(@Nullable Object message) {
+        if (message == null) {
+            return "role=null text=\"<null message>\"";
+        }
+        try {
+            Object role = message.getClass().getMethod("getRole").invoke(message);
+            String text = extractText(message);
+            if (text.length() > 120) {
+                text = text.substring(0, 120) + "...";
+            }
+            return "role=" + role + " text=\"" + text.replace("\n", "\\n") + "\"";
+        } catch (Exception error) {
+            return "role=<unreadable:" + error.getClass().getSimpleName() + ">";
+        }
+    }
+
+    /**
+     * Round-4h Route A/B/C send path: the OFFICIAL Google pattern.
+     *
+     * Official ConversationConfig (systemInstruction + sampler, mask 0xF6)
+     * plus the String sendMessage overload:
+     *   conversation.sendMessage(prompt)  — matches Google's guide exactly.
+     *
+     * sendMessage$default(Conversation, String, Map, int, Object) mask=2:
+     * bit 1 set => options Map parameter uses its default (emptyMap).
+     *
+     * Before sending, a Message object is built and logged via describeMessage()
+     * as read-back evidence (role + text). NOTE: the actual send uses the String
+     * overload; the Message is built only so the log line shows what was sent.
+     *
+     * Reports the ACTUAL backend (loadedBackend) in the completion log, never
+     * the requested one, so self-test summaries stay honest.
+     */
+    @NonNull
+    public String generateOfficial(@NonNull String modelPath, @NonNull String prompt,
+            @Nullable String profileId, @Nullable String backendName) throws Exception {
+        synchronized (lock) {
+            long startedAt = System.currentTimeMillis();
+            int contextWindow = contextForProfile(profileId);
+            Log.i(TAG, "generateOfficial(requestedBackend=" + backendName + ") profile=" + profileId
+                + " contextWindow=" + contextWindow + " promptLength=" + prompt.length());
+            ensureEngineLocked(modelPath, profileId, backendName);
+            Object conversation = null;
+            try {
+                Object samplerConfig = createLowTemperatureSampler();
+                Object conversationConfig = buildOfficialConversationConfig(samplerConfig);
+                conversation = engine.getClass()
+                    .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
+                    .invoke(engine, conversationConfig);
+                // Read-back evidence: build the Message and log role+text before sending.
+                // The send itself uses the String overload (see sendMessage$default below).
+                Object readBackMessage = buildUserMessage(prompt);
+                Log.i(TAG, "Sending read-back " + describeMessage(readBackMessage)
+                    + " via String overload (conversation, not Message send)");
+                Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
+                Method sendMessageDefault = conversationClass.getMethod(
+                    "sendMessage$default",
+                    conversationClass, String.class, java.util.Map.class, int.class, Object.class
+                );
+                Object messageOutput = sendMessageDefault.invoke(null, conversation, prompt, null, 2, null);
+                String output = extractText(messageOutput);
+                Log.i(TAG, "Generated response (official) currentBackend=" + loadedBackend
+                    + " profile=" + loadedProfileId
+                    + " contextWindow=" + loadedContextWindow + " promptLength=" + prompt.length()
+                    + " chars=" + output.length() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
+                return output;
+            } finally {
+                closeQuietly(conversation);
+            }
+        }
+    }
+
+    /**
+     * Round-4h Route C send path: FULLY default configuration.
+     *
+     * Engine.createConversation$default(engine, null, 1, null):
+     * mask bit 0 SET => ConversationConfig constructed with mask 0xFF inline
+     * (every field defaulted, no systemInstruction, no sampler). Verified via
+     * bytecode: no no-arg createConversation() exists in 0.13.1.
+     *
+     * Then the String sendMessage overload (same mask=2 as generateOfficial).
+     *
+     * No Message object exists pre-send on this route (the library builds it
+     * internally), so there is no read-back log here.
+     */
+    @NonNull
+    public String generateDefault(@NonNull String modelPath, @NonNull String prompt,
+            @Nullable String profileId, @Nullable String backendName) throws Exception {
+        synchronized (lock) {
+            long startedAt = System.currentTimeMillis();
+            int contextWindow = contextForProfile(profileId);
+            Log.i(TAG, "generateDefault(requestedBackend=" + backendName + ") profile=" + profileId
+                + " contextWindow=" + contextWindow + " promptLength=" + prompt.length());
+            ensureEngineLocked(modelPath, profileId, backendName);
+            Object conversation = null;
+            try {
+                Class<?> engineClass = Class.forName(ENGINE_CLASS);
+                // createConversation$default(Engine, ConversationConfig, int, Object)
+                // mask bit 0 set => default ConversationConfig (mask 0xFF inline).
+                Method createConversationDefault = engineClass.getMethod(
+                    "createConversation$default",
+                    engineClass, Class.forName(CONVERSATION_CONFIG_CLASS), int.class, Object.class
+                );
+                conversation = createConversationDefault.invoke(engine, null, 1, null);
+                Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
+                Method sendMessageDefault = conversationClass.getMethod(
+                    "sendMessage$default",
+                    conversationClass, String.class, java.util.Map.class, int.class, Object.class
+                );
+                Object messageOutput = sendMessageDefault.invoke(null, conversation, prompt, null, 2, null);
+                String output = extractText(messageOutput);
+                Log.i(TAG, "Generated response (default config) currentBackend=" + loadedBackend
+                    + " profile=" + loadedProfileId
+                    + " contextWindow=" + loadedContextWindow + " promptLength=" + prompt.length()
+                    + " chars=" + output.length() + " elapsedMs=" + (System.currentTimeMillis() - startedAt));
+                return output;
+            } finally {
+                closeQuietly(conversation);
+            }
+        }
     }
 
     private boolean isInitialized(@NonNull Object candidate) throws Exception {
