@@ -13,7 +13,7 @@ Rules: English only. No CI commits. Offline builds. Every fix gets a test that f
 - [x] 8. Verify round-4b Part C claims against code; correct wrong claims in round-4.md/round-4b.md (added corrections to both files noting that the vendored jar was broken and inference could not run until round-4c fixed it)
 - [x] 9. Tests failing on a641180 for each reachable defect (BulkTaskOpsTest 23/23 green; ASM contract tests removed — classpath visibility issue on test JVM)
 - [x] 10. Full gradle gate + XML counts + lint 0 errors (192 tests, 0 failures, 0 errors across 18 test classes)
-- [ ] 11. Update progress files, commit, push once, CI check (max 2)
+- [x] 11. Update progress files, commit, push once, CI check (max 2) — Pushed a6d4a68, CI green: Build and release 50754531013 (6m54s), Tests 50754531074 (11m56s)
 
 ## Log
 - (session start) Re-verified gate defect: verb list has infinitives only ("marcar" != "marca"); EN group cues need literal "all tasks"/"every task" so "list all overdue tasks" and "mark all R4Zebra tasks done" fall through to Q&A. Dispatch site: ViewModels.kt:781.
@@ -29,3 +29,4 @@ Rules: English only. No CI commits. Offline builds. Every fix gets a test that f
 - Kotlin lessons: `$Name` in string literals is a template — use `\u0024`; ClassVisitor.visitField override must return FieldVisitor?; complex `${...}` templates with `<<`/`|` can break KSP parsing — use concatenation or shl/or.
 - Removed ASM 9.7 testImplementation dependency (was added for contract tests that were removed).
 - Item 10: Full testDebugUnitTest gate: 192 tests, 0 failures, 0 errors across 18 test classes. BUILD SUCCESSFUL.
+- Item 11: Committed all changes (a6d4a68), pushed once to laura/offline-ai-tasks. CI verified green (second check): Build and release 50754531013 (success, 6m54s), Tests 50754531074 (success, 11m56s). Round 4c complete.
