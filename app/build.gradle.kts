@@ -1,3 +1,5 @@
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Properties
 
 plugins {
@@ -166,14 +168,17 @@ dependencies {
     implementation(libs.google.aicore)
     implementation(libs.google.gms.ads)
     implementation(libs.play.review.ktx)
-    // Round-4c: the vendored 0.8.0 classes jar is pure-JVM (no JNI .so libs), so the
-    // model could never run on device. Use the real AAR which ships arm64-v8a/x86_64
-    // native libs. Exclude its coroutines-android 1.9.0 dep: 1.9.0 pulls the
-    // coroutines-bom 1.9.0 which constrains kotlinx-coroutines-guava/reactive to
-    // 1.9.0 — those versions are not in the local gradle cache (offline build fails).
-    // The app already declares coroutines-android 1.8.1 (libs.versions.toml), and
-    // litertlm only touches stable coroutines APIs (Flow/produce/SendChannel), so
-    // 1.8.1 is API-compatible and fully cached.
+    // Round-4d: the vendored 0.8.0 classes jar AND the vendored 0.8.0 .so files were
+    // both deleted. The jar was pure-JVM (no JNI), and the vendored .so files were
+    // 0.8.0 (18,658,168/21,829,880 bytes) which do NOT match the 0.13.1 AAR's .so
+    // (14,882,984 arm64 / 18,047,168 x86_64) — mixing 0.8.0 .so with 0.13.1 classes
+    // would crash at JNI load time. The 0.13.1 AAR ships its own matching .so files.
+    // Exclude its coroutines-android 1.9.0 dep: 1.9.0 pulls the coroutines-bom 1.9.0
+    // which constrains kotlinx-coroutines-guava/reactive to 1.9.0 — those versions
+    // are not in the local gradle cache (offline build fails). The app already
+    // declares coroutines-android 1.8.1 (libs.versions.toml), and litertlm only
+    // touches stable coroutines APIs (Flow/produce/SendChannel), so 1.8.1 is
+    // API-compatible and fully cached.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.13.1") {
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
@@ -204,4 +209,157 @@ dependencies {
 
 kapt {
     correctErrorTypes = true
+}
+
+// Round-4e: Split test JVMs — everything except the bridge contract test stays
+// on the Gradle daemon JDK (17); the bridge contract test runs on a JDK >=21.
+//
+// Honest root cause (see _progress/round-4e.md):
+// - The LiteRT-LM 0.13.1 AAR is Java 21 bytecode (major 65). JDK 17 CANNOT
+//   load those classes at runtime (UnsupportedClassVersionError), so
+//   LiteRtLmBridgeContractTest needs a test JVM >= 21.
+// - Round 4d's first fix pointed ALL Test tasks at JDK 27. That broke
+//   Robolectric: its bundled ASM rejects major version 71 (JDK 27 class
+//   files), so every Robolectric test class hung/failed.
+// - The Gradle daemon itself must also stay on 17: a 27 daemon fails at
+//   startup inside the Kotlin plugin's version parser ("27.0.1.1").
+//
+// Fix: keep testDebugUnitTest on 17, exclude LiteRtLmBridgeContractTest from
+// it (the class never imports AAR types so it still compiles under javac 17),
+// and add testDebugBridgeContract — same compiled classes and classpath, but
+// a separate JVM fork pointed at the first JDK >=21 found on the machine.
+// The bridge task is wired into `check` so it cannot be silently skipped.
+afterEvaluate {
+    // Find a JDK >=21 for the bridge contract fork. The LiteRT-LM 0.13.1 AAR is
+    // Java 21 bytecode (major 65): the JVM that loads those classes must be >=21.
+    //
+    // Round-4f fix 1 (Sakura): the candidate list named only 21s (openjdk@21,
+    // zulu-21, temurin-21, JAVA_HOME_21_X64) plus the daemon JVM. The mini has
+    // ONLY 17 and 27 installed, so bridgeJdk was null there, the task was never
+    // registered, and the code only logged a warning — the silent skip 4e's own
+    // brief banned. The mini's openjdk@27 is now a candidate: this fork runs ONLY
+    // the plain-reflection bridge contract test, which does not need Robolectric's
+    // ASM (the thing that chokes on major 71), so 27 is safe for THIS one fork.
+    // 21 is preferred when present (closest to the AAR's own bytecode target).
+    //
+    // Candidates cover: homebrew openjdk@21/@27, zulu-21, Temurin 21 via sdkman,
+    // GitHub Actions' setup-java toolchain caches (JAVA_HOME_21_X64), and the
+    // daemon JVM itself if it happens to be >=21.
+    val bridgeJdkCandidates = listOf(
+        "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+        "/opt/homebrew/opt/openjdk@27/libexec/openjdk.jdk/Contents/Home",
+        "/Library/Java/JavaVirtualMachines/zulu-21.jdk/Contents/Home",
+        "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home",
+        System.getenv("JAVA_HOME_21_X64"),
+        System.getProperty("java.home")  // the daemon JVM itself, if it happens to be >=21
+    )
+    // The daemon must stay on 17 for this project (a 27 daemon fails at startup
+    // inside the Kotlin plugin's version parser), so the daemon JVM is only a
+    // candidate when it is >=21 — which, given that, it never is here.
+    fun majorOf(home: String): Int? = runCatching {
+        val out = ByteArrayOutputStream()
+        val proc = ProcessBuilder("$home/bin/java", "-version")
+            .redirectErrorStream(true).start()
+        proc.inputStream.copyTo(out)
+        proc.waitFor()
+        // e.g. 'openjdk version "21.0.4" 2024-07-16'
+        Regex("\"(\\d+)").find(out.toString(StandardCharsets.UTF_8))
+            ?.groupValues?.get(1)?.toInt()
+    }.getOrNull()
+
+    val bridgeJdk = bridgeJdkCandidates
+        .filterNotNull()
+        .distinct()
+        .firstOrNull { home ->
+            val bin = file("$home/bin/java")
+            bin.exists() && (majorOf(home) ?: 0) >= 21
+        }
+
+    tasks.named("testDebugUnitTest", Test::class.java).configure {
+        // Round-4e: exclude the bridge contract test — it needs a JDK >=21 fork
+        // (AAR classes are major 65). It runs in testDebugBridgeContract instead.
+        // Round-4f: the exclude pattern is a GLOB against test class FILES in
+        // testClassesDirs (paths like com/charles/.../LiteRtLmBridgeContractTest.class).
+        // PatternFilterable matches .class file paths, not fully-qualified class names.
+        // (Filtering by class NAME uses filter { includeTestsMatching(...) }, a separate mechanism.)
+        exclude("**/LiteRtLmBridgeContractTest.class")
+    }
+
+    if (bridgeJdk == null) {
+        // Round-4f fix 1: a real configuration failure with a readable message,
+        // NOT a warning plus a missing task. The task is still registered so the
+        // failure is deterministic and names the exact requirement.
+        val bridgeTask = tasks.register<Test>("testDebugBridgeContract") {
+            description = "Runs only LiteRtLmBridgeContractTest on a JDK >=21 fork (AAR classes are Java 21 bytecode)"
+            group = "verification"
+            doFirst {
+                throw GradleException(
+                    "round-4f: No JDK >=21 found anywhere on this machine, but the " +
+                        "LiteRT-LM 0.13.1 AAR is Java 21 bytecode (major 65) and " +
+                        "LiteRtLmBridgeContractTest cannot run without one.\n" +
+                        "Looked for: openjdk@21 (homebrew), openjdk@27 (homebrew), " +
+                        "zulu-21, temurin-21, \$JAVA_HOME_21_X64, and the daemon JVM.\n" +
+                        "Fix: install a JDK >=21 (e.g. 'brew install openjdk@21') or " +
+                        "set JAVA_HOME_21_X64 to one, then rerun. Refusing to skip the " +
+                        "bridge contract tests silently — a skipped bridge test is how " +
+                        "rounds 4b/4c shipped a broken bridge."
+                )
+            }
+        }
+        logger.error("round-4f: No JDK >=21 found. testDebugBridgeContract is registered " +
+            "but WILL FAIL at execution time with the message above (no silent skip).")
+        tasks.named("check").configure { dependsOn(bridgeTask) }
+        return@afterEvaluate
+    }
+
+    // Round-4f fix 2 (Sakura): derive the fork from the REAL testDebugUnitTest
+    // task instead of reconstructing the classpath from sourceSets.getByName("test")
+    // (the plain-Java convention). An Android unit test lives in the
+    // debugUnitTest variant; its runtime classpath (mock android.jar, AAR classes
+    // jars, generated R/BuildConfig) comes from that variant. Copying the real
+    // task's testClassesDirs/classpath and depending on its compile tasks keeps
+    // the fork honest by construction — the bridge test runs on exactly the same
+    // compiled classes and classpath as testDebugUnitTest, just a different JVM.
+    val debugUnitTestTask = tasks.named("testDebugUnitTest", Test::class.java)
+
+    val bridgeTask = tasks.register<Test>("testDebugBridgeContract") {
+        description = "Runs only LiteRtLmBridgeContractTest on a JDK >=21 fork (AAR classes are Java 21 bytecode)"
+        group = "verification"
+
+        // Separate JVM fork on the newer JDK. Robolectric does NOT run here:
+        // only the bridge contract test is included, so the JDK 27-ASM
+        // conflict from round 4d cannot occur.
+        executable = "$bridgeJdk/bin/java"
+        include("**/LiteRtLmBridgeContractTest.class")
+
+        // Same compiled test classes and classpath as testDebugUnitTest.
+        // Round-4f: copy the REAL task's testClassesDirs/classpath (the
+        // debugUnitTest variant's, with mock android.jar, AAR classes jars,
+        // generated R/BuildConfig) instead of reconstructing from
+        // sourceSets("test") (the plain-Java convention, which misses the
+        // variant classpath — Sakura's defect 2).
+        //
+        // Gradle 8.5's Test.testClassesDirs/classpath are plain fields
+        // (not Property<>), and task-dependency resolution reads them BEFORE
+        // doFirst runs — so assign them here with .get() on the provider.
+        // afterEvaluate means the real task exists and its collections are
+        // already wired; .get() inside this register block is safe.
+        testClassesDirs = debugUnitTestTask.get().testClassesDirs
+        classpath = debugUnitTestTask.get().classpath
+
+        // Round-4f: do NOT dependsOn the test task itself. Copying testClassesDirs
+        // and classpath already carries their builtBy compile dependencies (the
+        // real task's compileDebugUnitTestKotlin / compileDebugUnitTestJavaWithJavac),
+        // so Gradle compiles the test classes before the bridge runs. DependsOn on
+        // the test task (debugUnitTestTask) creates an impossible circular dependency
+        // (the bridge can never run unless the whole unit suite passes first).
+
+        reports.html.outputLocation.set(layout.buildDirectory.dir("reports/tests/testDebugBridgeContract"))
+        reports.junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/testDebugBridgeContract"))
+    }
+
+    logger.lifecycle("round-4f: bridge contract tests run on $bridgeJdk")
+
+    // Wire into check so the bridge tests cannot be silently skipped.
+    tasks.named("check").configure { dependsOn(bridgeTask) }
 }
