@@ -32,6 +32,40 @@ if (keystoreFile.exists()) {
 val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
 val ciVersionName = System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0"
 
+// Round-4j: pin kotlinx-serialization to the app's version (1.6.3,
+// libs.versions.toml) against the transitive 1.7.3 that comes in via
+// litertlm-android 0.21.0 -> litert-api 2.5.0 -> lifecycle-runtime 2.10.0
+// (which bumps the whole lifecycle family to 2.10.0; its
+// lifecycle-viewmodel-savedstate 2.10.0 POM declares
+// kotlinx-serialization-core 1.7.3, which wins over the app's 1.6.3 by the
+// normal highest-version resolution).
+//
+// Why this breaks without the force: serialization 1.7.x is compiled with
+// Kotlin 2.0.0-RC1+, and its Kotlin metadata is rejected by this project's
+// Kotlin 1.9.24 compiler when the app's own @Serializable classes
+// (AiJsonParser, BulkTaskApplier, BulkTaskExecutor, ...) compile against the
+// classpath's serialization-core. First 4j build after removing the litert
+// excludes died in compileDebugKotlin: "serialization 1.7.3 requires Kotlin
+// 2.0.0-RC1 or newer".
+//
+// Why 1.6.3 is safe under lifecycle 2.10.0: javap inspection of
+// lifecycle-viewmodel-savedstate 2.10.0 and savedstate 1.4.0 shows their
+// serialization usage is limited to APIs that are source/binary-stable across
+// 1.6.x -> 1.7.x (KSerializer, SerializationStrategy, DeserializationStrategy,
+// SerializersKt.serializer, SerializersModule, SerialDescriptor,
+// CompositeDecoder/Encoder, BuiltinSerializersKt, StructureKind,
+// PolymorphicSerializer, internal.PluginGeneratedSerialDescriptor,
+// internal.IntSerializer). The app itself never uses SavedStateHandle
+// serialization delegates. Gradle constraints only raise minimums and cannot
+// downgrade, so resolutionStrategy.force is the only mechanism that pins below
+// a transitively requested version.
+configurations.all {
+    resolutionStrategy.force(
+        "org.jetbrains.kotlinx:kotlinx-serialization-core:1.6.3",
+        "org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3"
+    )
+}
+
 android {
     namespace = "com.charles.pocketassistant"
     compileSdk = 36
@@ -180,45 +214,40 @@ dependencies {
     // Satisfies every profile: qwen2.5 1.5B card "needs 0.18.0 or newer"; qwen3
     // card "requires 0.18.0 or newer"; gemma4 e2b/e4b cards state no explicit
     // minimum (verified HEAD + Dec-14 commit); 0.21.0 release notes: "Gemma 4
-    // output quality improved". POM evidence (2026-12-21): litert-gpu 2.5.0,
-    // litert-ynnpack 2.5.0, gson 2.14.0, kotlin-reflect 2.4.0,
-    // kotlinx-coroutines-android 1.11.0 — same shape as 0.13.1, exclusions kept.
-    // Exclude its coroutines-android dep: 1.11.0 pulls the coroutines-bom 1.11.0
-    // which constrains kotlinx-coroutines-guava/reactive to 1.11.0 — those
-    // versions are not in the local gradle cache (offline build fails). The app
-    // already declares coroutines-android 1.8.1 (libs.versions.toml), and
-    // litertlm only touches stable coroutines APIs (Flow/produce/SendChannel),
-    // so 1.8.1 is API-compatible and fully cached.
+    // output quality improved".
+    //
+    // Round-4j: REMOVED `exclude(group = "com.google.ai.edge.litert")`. That group
+    // is what ships the native libraries liblitertlm_jni.so NEEDS at runtime:
+    //   litert-ynnpack 2.5.0 -> libLiteRt.so            (DT_NEEDED of liblitertlm_jni.so)
+    //   litert-gpu     2.5.0 -> libLiteRtClGlAccelerator.so
+    //   litert-api     2.5.0 -> liblitert_jni.so
+    // Sakura's Pixel 8 Pro device run (build 072c8e6, evidence/r4i-device-2026-12-21.md)
+    // proved the consequence: every self-test route died at Engine.initialize with
+    // UnsatisfiedLinkError: Failed to load native library litertlm_jni — the APK had
+    // liblitertlm_jni.so (10,005,600 B) but NOT libLiteRt.so, so dlopen failed on the
+    // missing DT_NEEDED. The old exclusion's rationale (lifecycle 2.10 / compose 1.9
+    // require AGP 8.6+) is STALE: this project is on AGP 8.13.2 / Gradle 8.14.5 since
+    // round 4i (commit c0e4988). scripts/check-apk-so.sh now fails the gate on any
+    // unsatisfiable DT_NEEDED, so this class of bug cannot ship silently again.
+    //
+    // Exclusions kept (each still load-bearing — verified by the 4j build):
+    // - kotlinx-coroutines-android: 0.21.0's POM wants 1.11.0, which pulls
+    //   coroutines-bom 1.11.0 constraining kotlinx-coroutines-guava/reactive to
+    //   1.11.0 — those are NOT in the local gradle cache (offline build fails).
+    //   The app declares coroutines-android 1.8.1 and litertlm only touches stable
+    //   coroutines APIs (Flow/produce/SendChannel), so 1.8.1 is API-compatible.
+    // - kotlin-reflect: 0.21.0's POM pulls 2.4.0 (Kotlin metadata 2.4.0), which the
+    //   Kotlin 1.9.24 kapt metadata reader rejects (cap 2.1.0). litertlm only uses
+    //   kotlin-reflect for optional tool-calling (ToolKt/ReflectionTool), which this
+    //   app never invokes — LiteRtLmBridge uses pure Java reflection.
+    // - gson: 0.21.0's POM pulls 2.14.0; the app pins 2.10.1 (via mlkit). litertlm's
+    //   own code only uses basic Gson APIs (JsonObject, Gson()), stable across
+    //   2.10→2.14.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0") {
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
-        // Round-4i: 0.21.0's POM pulls gson 2.14.0 which transitively bumps
-        // androidx.lifecycle to 2.10.0 and compose to 1.9.0 via dependency
-        // constraints — both require AGP 8.6.0+ (this project is on AGP 8.3.2).
-        // The app already declares gson 2.10.1 (via mlkit) and lifecycle 2.8.4;
-        // litertlm's own code only uses basic Gson APIs (JsonObject, Gson()),
-        // which are stable across 2.10→2.14. Exclude gson from litertlm entirely
-        // so the app's existing gson version is used.
         exclude(group = "com.google.code.gson", module = "gson")
-        // Round-4i: litertlm 0.21.0's transitive litert-api 2.5.0 POM declares
-        // lifecycle-runtime 2.10.0, which bumps lifecycle-viewmodel-compose to
-        // 2.10.0 and compose to 1.9.0 — both require AGP 8.6.0+ (this project
-        // is on AGP 8.3.2). The app pins lifecycle 2.8.4 and compose BOM
-        // 2024.09.00; litertlm only needs basic lifecycle APIs. Exclude the
-        // lifecycle chain from litert-api so the app's pinned versions win.
-        exclude(group = "androidx.lifecycle")
-        exclude(group = "com.google.ai.edge.litert")
-        exclude(group = "androidx.compose.ui")
-        exclude(group = "androidx.compose.foundation")
-        exclude(group = "androidx.compose.runtime")
-        exclude(group = "androidx.compose.material3")
     }
-    // Round-4c: litertlm's POM pulls kotlin-reflect (2.4.0 as of 0.21.0; Kotlin
-    // metadata 2.4.0), which the Kotlin 1.9.24 kapt metadata reader rejects
-    // (cap 2.1.0). litertlm only uses kotlin-reflect for its optional tool-calling
-    // (ToolKt/ReflectionTool), which this app never invokes — LiteRtLmBridge uses
-    // pure Java reflection (Class.forName/Method.invoke).
-    // Exclude kotlin-reflect from the litertlm dep entirely.
 
     testImplementation(libs.junit)
     // Plain-SQLite harness for the real Room migration test (non-Android JVM).
