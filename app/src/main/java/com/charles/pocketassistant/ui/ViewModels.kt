@@ -747,6 +747,83 @@ class AssistantViewModel @Inject constructor(
         }
 
         /**
+         * Round-4l: "show all overdue tasks" and "show me all overdue tasks" are
+         * list-READ requests, not help questions, even though they contain the
+         * "show me" help idiom. When the instruction starts with a list/show verb
+         * and names a task group, keep it in the bulk path so the DB answers it
+         * instead of the model enumerating candidate rows (the 4l digit-soup bug).
+         *
+         * Pure function: verb must start the (trimmed) instruction and a group
+         * cue must be present. "Show me how to list tasks" stays a question
+         * because the group cue ("tasks") must still appear but the leading
+         * verb check requires the verb at the very start — "show me how to"
+         * passes the verb check, so we also require that the text between the
+         * verb and the group cue is NOT a how-to/help idiom.
+         */
+        val LIST_READ_PATTERN = Regex(
+            "^(?:list|show|display|enumerate|give me|what are|what's|what is)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        val HELP_IDIOM_PATTERN = Regex(
+            "\\b(how\\s+to|how\\s+do|do\\s+i|should\\s+i|why|when\\s+should|can\\s+you\\s+help)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * True when [question] is a pure list/show read of task groups ("list all
+         * overdue tasks", "show me every task due today", "what are my overdue
+         * tasks?"). Help idioms and questions keep their normal Q&A route.
+         */
+        fun isListReadRequest(question: String): Boolean {
+            if (HELP_IDIOM_PATTERN.containsMatchIn(question)) return false
+            if (QUESTION_PATTERN.containsMatchIn(question) &&
+                !LIST_READ_PATTERN.containsMatchIn(question.trim())
+            ) return false
+            if (!LIST_READ_PATTERN.containsMatchIn(question.trim())) return false
+            return BULK_GROUP_PATTERN.containsMatchIn(question)
+        }
+
+        /**
+         * Round-4l: derive the most specific list selector the instruction text
+         * supports. "list all overdue tasks" -> overdue; "show tasks due today" ->
+         * today; "list tasks due this week" -> this_week; a keyword-only list
+         * request ("show me cafe tasks") -> open + keyword via text match. Null
+         * when nothing list-shaped is derivable. Pure function so unit tests can
+         * assert it without a ViewModel instance.
+         */
+        internal fun deriveListSelector(question: String): com.charles.pocketassistant.ai.tasks.Selector? {
+            val lower = question.lowercase()
+            // Date-window form first ("tasks due 2027-06-20 to 2027-06-27").
+            val window = Regex("(\\d{4}-\\d{2}-\\d{2})\\s*(?:to|-)\\s*(\\d{4}-\\d{2}-\\d{2})").find(lower)
+            if (window != null) {
+                return com.charles.pocketassistant.ai.tasks.Selector("${window.groupValues[1]}..${window.groupValues[2]}")
+            }
+            if (Regex("\\boverdue\\b|\\bvencid[oa]s?\\b").containsMatchIn(lower)) {
+                return com.charles.pocketassistant.ai.tasks.Selector("overdue")
+            }
+            if (Regex("\\btoday\\b|\\bhoy\\b").containsMatchIn(lower)) {
+                return com.charles.pocketassistant.ai.tasks.Selector("today")
+            }
+            if (Regex("\\bthis week\\b|\\besta semana\\b").containsMatchIn(lower)) {
+                return com.charles.pocketassistant.ai.tasks.Selector("this_week")
+            }
+            if (Regex("\\bno date\\b|\\bsin fecha\\b").containsMatchIn(lower)) {
+                return com.charles.pocketassistant.ai.tasks.Selector("no_date")
+            }
+            if (Regex("\\bdone\\b|\\bcompleted\\b|\\bhechos?\\b|\\bcompletad[oa]s?\\b").containsMatchIn(lower)) {
+                return com.charles.pocketassistant.ai.tasks.Selector("done")
+            }
+            // Keyword-only list: pick the content words as a text filter on open tasks.
+            val keywords = lower.split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.length > 2 && it !in BULK_STOPWORDS }
+            if (keywords.isNotEmpty()) {
+                return com.charles.pocketassistant.ai.tasks.Selector("open", keywords.joinToString(" "))
+            }
+            // Last resort: everything open.
+            return com.charles.pocketassistant.ai.tasks.Selector("open")
+        }
+
+        /**
          * Card body for a bulk preview: the model's reply followed by the per-task
          * change lines the executor resolved, capped so the card stays readable
          * (overflow is counted). Round 4c fix for the blind preview card. Pure
@@ -1072,20 +1149,44 @@ class AssistantViewModel @Inject constructor(
                 "No tasks yet. Ask me to create one, or add a task from the home screen.")
             return true
         }
+        // Round-4l: pure list/show reads ("list all overdue tasks") are answered
+        // straight from the DB. The model never enumerates rows (the 4l digit-soup
+        // bug: it tried to echo 116 due dates and burned 97s of context).
+        if (Companion.isListReadRequest(question)) {
+            val listReply = answerListReadFromDb(question, allTasks)
+            postBulkReply(question, threadId, userCreatedAt, listReply)
+            return true
+        }
         // Keyword extraction for the candidate prefilter: drop stopwords.
         val keyword = question.lowercase()
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length > 2 && it !in BULK_STOPWORDS }
             .joinToString(" ")
-        val candidates = TaskSelectorEvaluator.prefilter(allTasks, keyword, 40)
+        val candidates = TaskSelectorEvaluator.prefilter(allTasks, keyword, 60)
         val candidateText = TaskSelectorEvaluator.renderCandidates(candidates)
         val planResult = localLlmEngine.answerTaskPlan(question, candidateText, allowCreate).getOrElse {
+            // Round-4l: only list-shaped requests fall back to the DB answer when
+            // the model fails; mutation requests get an honest failure reply.
+            val fallback = if (isListShapedBulkRequest(question)) {
+                listReadFallbackReply(question, allTasks)
+            } else null
+            if (fallback != null) {
+                postBulkReply(question, threadId, userCreatedAt, fallback)
+                return true
+            }
             postBulkReply(question, threadId, userCreatedAt, it.message ?: "The local model could not plan this.")
             return true
         }
         when (val parsed = BulkTaskPlanParser.parse(planResult)) {
             is PlanResult.Invalid -> {
-                postBulkReply(question, threadId, userCreatedAt, parsed.reason)
+                val fallback = if (isListShapedBulkRequest(question)) {
+                    listReadFallbackReply(question, allTasks)
+                } else null
+                if (fallback != null) {
+                    postBulkReply(question, threadId, userCreatedAt, fallback)
+                } else {
+                    postBulkReply(question, threadId, userCreatedAt, parsed.reason)
+                }
                 return true
             }
             is PlanResult.Valid -> {
@@ -1118,6 +1219,63 @@ class AssistantViewModel @Inject constructor(
                 return true
             }
         }
+    }
+
+    /**
+     * Round-4l: resolve a list-shaped instruction against the DB without the
+     * model. Returns null when no list selector is derivable from the text so
+     * the caller can post an honest failure instead of a wrong answer.
+     */
+    internal fun listReadFallbackReply(
+        question: String,
+        allTasks: List<com.charles.pocketassistant.data.db.entity.TaskEntity>
+    ): String? {
+        val selector = deriveListSelector(question) ?: return null
+        val matched = TaskSelectorEvaluator.resolve(
+            selector, allTasks, System.currentTimeMillis(), TimeZone.getDefault().id
+        )
+        return BulkTaskExecutor.listAnswer(matched).ifBlank { "No matching tasks." }
+    }
+
+    /**
+     * Round-4l: true when a bulk instruction is a pure list/show read (list
+     * verb + task group + no mutation verb). Used to gate the DB fallback for
+     * list requests whose model plan is unparseable, without letting mutation
+     * requests fall back to a list answer.
+     */
+    internal fun isListShapedBulkRequest(question: String): Boolean {
+        val lower = question.lowercase()
+        val hasListVerb = Regex("\\b(list|show|display|enumerate|what are|what's)\\b").containsMatchIn(lower)
+        if (!hasListVerb) return false
+        val hasGroup = Companion.BULK_GROUP_PATTERN.containsMatchIn(lower)
+        if (!hasGroup) return false
+        val mutationVerbs = Regex(
+            "\\b(complete[sd]?|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
+                "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
+                "|edit[s]?|chang(?:e|es|ed)|updat(?:e|es|ed)|add(?:s|ed)?|creat(?:e|es|ed)" +
+                "|cancel[l]?|archiv(?:e|es|ed)|snooz(?:e|es|ed)|tick" +
+                "|completa[r]?|marc[aá]?[ar]?|borr[aá]?[ar]?|elimin[aá]?[ar]?" +
+                "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
+                "|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)|termina[r]?|cancela[r]?|archiva[r]?" +
+                "|aplaza[r]?|tacha[r]?|posterga[r]?|quitar|quita|poner|pon|corre[r]?)\\b"
+        )
+        return !mutationVerbs.containsMatchIn(lower)
+    }
+
+    /**
+     * Round-4l: DB-side list answer for pure list requests. Same capped rendering
+     * as the executor's listAnswer, applied to rows resolved app-side.
+     */
+    private fun answerListReadFromDb(
+        question: String,
+        allTasks: List<com.charles.pocketassistant.data.db.entity.TaskEntity>
+    ): String {
+        val selector = deriveListSelector(question)
+            ?: return "I can list your tasks, but I could not tell which ones you mean. Try “list all overdue tasks” or “show tasks due today”."
+        val matched = TaskSelectorEvaluator.resolve(
+            selector, allTasks, System.currentTimeMillis(), TimeZone.getDefault().id
+        )
+        return BulkTaskExecutor.listAnswer(matched).ifBlank { "No matching tasks." }
     }
 
     private suspend fun postBulkReply(
