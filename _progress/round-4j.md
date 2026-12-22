@@ -134,3 +134,6 @@ Rules: no merge, no Play/Console/email, AdMob stays, English only, one push, CI 
 - 2026-12-21: Commits: 30d7e8d (build.gradle.kts: litert exclusion removed + serialization
   force 1.6.3), f31f173 (check-apk-so.sh DT_NEEDED gate + progress). One push at the end,
   CI checked at most twice — no CI-status-only commits.
+- 2026-12-22: Pushed 072c8e6..bfa024b (one push). CI checked twice:
+    gh run view 50970247085 (Tests):            completed / success
+    gh run view 50970247065 (Build and release): completed / success
