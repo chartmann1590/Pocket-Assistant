@@ -107,3 +107,30 @@ Rules: no merge, no Play/Console/email, AdMob stays, English only, one push, CI 
     OK: all DT_NEEDED entries resolve within lib/arm64-v8a/ (closure complete)
     PASS: APK .so check OK (litertlm 0.21.0 native libs, correct sizes, DT_NEEDED closure complete)
     exit code: 0   <-- gate correctly passes the fixed APK
+- 2026-12-21: Full gate run (all four commands, all BUILD SUCCESSFUL):
+    $ ./gradlew testDebugUnitTest
+      XML totals: tests=206 failures=0 errors=0 skipped=0 (LiteRtLmBridgeContractTest excluded here by design)
+    $ ./gradlew testDebugBridgeContract
+      XML totals: tests=22 failures=0 errors=0 skipped=0 (runs on JDK >=25 fork)
+    $ ./gradlew lintDebug
+      issues by severity: Hint=4, Warning=62, Error=0 (lint-baseline.xml unchanged)
+    $ ./gradlew assembleDebugAndroidTest
+      app-debug-androidTest.apk built: 1,940,308 B, 65 files
+- 2026-12-21: Final APK arm64-v8a .so set (14 libs, app-debug.apk 328,118,326 B):
+    libandroidx.graphics.path.so      10,096
+    libbarhopper_v3.so             4,946,720
+    libdatastore_shared_counter.so   7,112
+    libdigitalink.so               6,891,488
+    liblanguage_id_l2c_jni.so     1,019,560
+    libLiteRt.so                   8,660,792   <-- NEW (fix)
+    libLiteRtClGlAccelerator.so    4,218,336   <-- NEW (fix)
+    liblitert_jni.so                 237,240   <-- NEW (fix)
+    liblitertlm_jni.so            10,005,600
+    libmediapipe_tasks_text_jni.so 6,385,928
+    libmlkit_google_ocr_pipeline.so 11,064,544
+    libpredictor_jni.so            6,031,112
+    libtextclassifier3_jni_tclib.so 3,677,296
+    libtranslate_jni.so           16,361,048
+- 2026-12-21: Commits: 30d7e8d (build.gradle.kts: litert exclusion removed + serialization
+  force 1.6.3), f31f173 (check-apk-so.sh DT_NEEDED gate + progress). One push at the end,
+  CI checked at most twice — no CI-status-only commits.
