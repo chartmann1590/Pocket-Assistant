@@ -33,15 +33,46 @@ object BulkTaskPlanParser {
         val block = extractJsonBlock(raw.trim()) ?: return PlanResult.Invalid(
             "The model's reply did not contain JSON. Nothing was changed."
         )
-        val plan = try {
-            json.decodeFromString(BulkTaskPlan.serializer(), block)
+        return try {
+            val plan = json.decodeFromString(BulkTaskPlan.serializer(), block)
+            // Round-4l: the prompt asks for {"ops":[...]}, but small models
+            // sometimes answer with a single bare op: {"verb":"complete",
+            // "targets":[...]}. Because every BulkTaskPlan field has a default
+            // and the JSON parser is configured with ignoreUnknownKeys, that
+            // shape decodes SILENTLY into an empty plan (ops=[], reply="")
+            // instead of throwing. An empty plan is never a legitimate model
+            // answer, so retry as a single BulkOp and wrap it.
+            if (plan.ops.isEmpty() && plan.reply.isBlank()) {
+                val single = json.decodeFromString(BulkOp.serializer(), block)
+                validate(BulkTaskPlan(reply = "", ops = listOf(single)))
+            } else {
+                validate(plan)
+            }
         } catch (e: Exception) {
-            return PlanResult.Invalid(
+            // Genuinely malformed JSON (or a bare op that failed even the
+            // BulkOp decode): honest failure, never a raw parse error on screen.
+            PlanResult.Invalid(
                 "Could not read the model's plan (${e.message?.take(80)}). Nothing was changed."
             )
         }
-        return validate(plan)
     }
+
+    /**
+     * Round-4l fix: a target whose selector is an index-shaped token ("T1")
+     * means the model was pointing at the candidate list the app sent, not a
+     * selector kind. Fold those into [Selector.indices] so the executor
+     * resolves them against the real candidate rows; keep any title text so
+     * the executor can cross-check it (defect: T1 used to fail as
+     * "unknown selector" and leaked a Kotlin toString to the user).
+     */
+    private fun normalizeTarget(target: Selector): Selector {
+        val sel = target.selector.trim()
+        if (sel.isEmpty() || target.indices.isNotEmpty()) return target
+        if (!INDEX_SHAPE.matches(sel)) return target
+        return target.copy(selector = "", indices = listOf(sel.uppercase()))
+    }
+
+    private val INDEX_SHAPE = Regex("^T[1-9][0-9]*$", RegexOption.IGNORE_CASE)
 
     /**
      * Semantic validation. Returns [PlanResult.Valid] only when EVERY op is
@@ -64,7 +95,10 @@ object BulkTaskPlanParser {
                 "The plan has ${plan.ops.size} operations; the limit is $MAX_OPS. Nothing was changed."
             )
         }
-        for ((i, op) in plan.ops.withIndex()) {
+        // Round-4l: fold index-shaped selectors ("T1") into indices BEFORE
+        // validation so they never reach the unknown-selector branch.
+        val ops = plan.ops.map { op -> op.copy(targets = op.targets.map(::normalizeTarget)) }
+        for ((i, op) in ops.withIndex()) {
             val verb = op.verb.trim().lowercase()
             if (verb !in VALID_VERBS) {
                 return PlanResult.Invalid(
@@ -180,7 +214,7 @@ object BulkTaskPlanParser {
                 }
             }
         }
-        return PlanResult.Valid(plan)
+        return PlanResult.Valid(plan.copy(ops = ops))
     }
 
     private fun validateTarget(target: Selector): String? {
@@ -208,7 +242,10 @@ object BulkTaskPlanParser {
                     return "selector \"$target.selector\" is not a valid date or date window."
                 }
             } else {
-                return "unknown selector \"$target.selector\"."
+                // Round-4l: never interpolate the Selector data-class into a
+                // user-facing message (it leaked a Kotlin toString). Name only
+                // the offending value, in plain language.
+                return "I couldn't work out which tasks \"${target.selector.take(20)}\" refers to — please name them more specifically."
             }
         }
         val rec = target.recurrence.trim().lowercase()

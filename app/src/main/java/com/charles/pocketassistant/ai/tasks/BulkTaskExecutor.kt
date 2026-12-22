@@ -81,20 +81,46 @@ object BulkTaskExecutor {
         val affectedIds = mutableSetOf<String>()
         for ((i, op) in plan.ops.withIndex()) {
             val verb = op.verb.trim().lowercase()
-            // Resolve targets: indices first (explicit), then selectors.
+            // Round-4l: resolve targets. Indices resolve against the candidate
+            // list the app actually sent; selector-only targets resolve against
+            // the whole DB. When candidates were NOT sent, an index-shaped
+            // reference is an honest per-target failure (nothing is guessed).
             val targets = mutableListOf<TaskEntity>()
-            for (target in op.targets) {
+            val targetErrors = mutableListOf<String>()
+            for ((tIdx, target) in op.targets.withIndex()) {
                 if (target.indices.isNotEmpty()) {
+                    if (candidates.isEmpty()) {
+                        return Result.failure(
+                            RuntimeException("Operation ${i + 1}: I was given task references (like ${target.indices.first()}) but no candidate list was sent, so I can't tell which tasks they mean. Nothing was changed.")
+                        )
+                    }
                     val r = TaskSelectorEvaluator.resolveIndices(target.indices, candidates)
                     if (r.isFailure) {
                         return Result.failure(
                             RuntimeException("Operation ${i + 1}: ${r.exceptionOrNull()?.message}. Nothing was changed.")
                         )
                     }
-                    targets += r.getOrThrow()
+                    val resolved = r.getOrThrow()
+                    // Round-4l: when a target carries BOTH an index and title
+                    // text, cross-check the indexed task against the text. If
+                    // the title doesn't contain the text, fail that target
+                    // honestly instead of acting on the wrong task.
+                    if (target.text.isNotBlank()) {
+                        val needle = TaskSelectorEvaluator.normalize(target.text)
+                        val hit = resolved.any { TaskSelectorEvaluator.normalize(it.title).contains(needle) }
+                        if (!hit) {
+                            targetErrors += "task ${target.indices.joinToString { it }} (\"${resolved.firstOrNull()?.title ?: "?"}\") doesn't match \"${target.text}\""
+                        }
+                    }
+                    targets += resolved
                 } else {
                     targets += TaskSelectorEvaluator.resolve(target, allTasks, nowMillis, defaultZone)
                 }
+            }
+            if (targetErrors.isNotEmpty()) {
+                return Result.failure(
+                    RuntimeException("Operation ${i + 1}: ${targetErrors.joinToString("; ")}. Nothing was changed.")
+                )
             }
             val distinct = targets.distinctBy { it.id }
             if (distinct.isEmpty() && verb != "list" && verb != "create") {
@@ -102,12 +128,16 @@ object BulkTaskExecutor {
                     RuntimeException("Operation ${i + 1} ($verb) matched no tasks. Nothing was changed.")
                 )
             }
-            // Defect 9: reject ambiguous ops (both indices AND selector fields on the
-            // same target) instead of silently preferring indices.
+            // Round-4l: the parser folds index-shaped selectors into indices
+            // (normalizeTarget), so a target that still carries BOTH indices
+            // AND other selector fields is a genuine model mistake. The
+            // executor rejects it honestly instead of guessing.
             for (target in op.targets) {
                 val hasIndices = target.indices.any { it.isNotBlank() }
                 val hasFields = target.selector.isNotBlank() || target.text.isNotBlank() || target.recurrence.isNotBlank()
-                if (hasIndices && hasFields) {
+                if (hasIndices && hasFields && target.text.isNotBlank()) {
+                    // text + indices is fine: the executor cross-checks them above.
+                } else if (hasIndices && (target.selector.isNotBlank() || target.recurrence.isNotBlank())) {
                     return Result.failure(
                         RuntimeException("Operation ${i + 1}: target mixes explicit indices with selector filters; pick one. Nothing was changed.")
                     )
