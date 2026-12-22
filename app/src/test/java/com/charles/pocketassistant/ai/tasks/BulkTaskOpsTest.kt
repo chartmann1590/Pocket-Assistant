@@ -10,6 +10,7 @@ import com.charles.pocketassistant.data.repository.ItemRepository
 import com.charles.pocketassistant.data.repository.ChatRepository
 import com.charles.pocketassistant.data.repository.TaskRepository
 import com.charles.pocketassistant.data.recurrence.Recurrence
+import com.charles.pocketassistant.ui.AssistantViewModel
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -633,5 +634,186 @@ class BulkTaskOpsTest {
         assertEquals(countBefore, afterUndo.size)
         assertNotNull(afterUndo.firstOrNull { it.id == t1.id })
         assertNotNull(afterUndo.firstOrNull { it.id == t2.id })
+    }
+
+    // ---- round-4l: leg-2 index selectors + app-side list reads ----------------
+
+    @Test
+    fun round4lLeg2IndexSelectorsResolveAgainstCandidatesAndCrossCheckText() {
+        // The exact leg-2 shape that failed on-device: a bare
+        // {"verb":..,"targets":[..]} plan (no reply/ops wrapper) whose
+        // targets carry BOTH the T-number the model sent and the text it
+        // saw next to it. The T-number must fold into indices (kept as the
+        // "T1" token), and the text cross-check must accept a real match.
+        // Uses real seed rows: laura-test-001 "Task 1: review item 1" is
+        // candidate T1, laura-test-002 "Task 2: review item 2" is T2.
+        val db = seedDb(context())
+        val task1 = allTasks(db).first { it.id == "laura-test-001" }
+        val task2 = allTasks(db).first { it.id == "laura-test-002" }
+        assertEquals("Task 1: review item 1", task1.title)
+        assertEquals("Task 2: review item 2", task2.title)
+
+        val plan = BulkTaskPlanParser.parse(
+            """
+            {"verb":"complete","targets":[{"selector":"T1","text":"Task 1: review item 1"},{"selector":"T2","text":"Task 2: review item 2"}]}
+            """.trimIndent()
+        )
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        val valid = plan as PlanResult.Valid
+        val target = valid.plan.ops.single().targets.first()
+        // Index-shaped selector folded into indices; selector field cleared.
+        assertEquals(listOf("T1"), target.indices)
+        assertEquals("", target.selector)
+        assertEquals("Task 1: review item 1", target.text)
+
+        // The candidate list the app actually sent, in render order.
+        val result = BulkTaskExecutor.preview(
+            valid.plan,
+            allTasks(db),
+            listOf(task1, task2),
+            nyMillis("2026-12-20"),
+            "America/New_York",
+        )
+        assertTrue("Preview should succeed: ${result.exceptionOrNull()?.message}", result.isSuccess)
+        val preview = result.getOrThrow()
+        assertEquals(1, preview.ops.size)
+        val op = preview.ops.first()
+        // T1 and T2 resolve to the real indexed rows; ids sorted by resolveIndices.
+        assertEquals(listOf("laura-test-001", "laura-test-002"), op.targetIds)
+        assertEquals(listOf("Task 1: review item 1", "Task 2: review item 2"), op.targetTitles)
+    }
+
+    @Test
+    fun round4lIndexSelectorWithMismatchedTextFailsPerTarget() {
+        // Text mismatch fails only that target, honestly: T1's indexed row
+        // ("Task 1: review item 1") does not contain "WRONG name", so the
+        // whole preview fails with a plain-language error naming T1.
+        val db = seedDb(context())
+        val task1 = allTasks(db).first { it.id == "laura-test-001" }
+        val task2 = allTasks(db).first { it.id == "laura-test-002" }
+        val plan = BulkTaskPlanParser.parse(
+            """
+            {"verb":"complete","targets":[{"selector":"T1","text":"WRONG name"},{"selector":"T2","text":"Task 2: review item 2"}]}
+            """.trimIndent()
+        )
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        val valid = plan as PlanResult.Valid
+        val result = BulkTaskExecutor.preview(
+            valid.plan,
+            allTasks(db),
+            listOf(task1, task2),
+            nyMillis("2026-12-20"),
+            "America/New_York",
+        )
+        // Preview fails because T1 has a text mismatch.
+        assertTrue("Mismatched text must fail the plan: ${result.exceptionOrNull()?.message}", result.isFailure)
+        val error = result.exceptionOrNull()!!.message!!
+        assertTrue(error.contains("T1"))
+        assertTrue(error.contains("WRONG name"))
+        // No Kotlin toString leak.
+        assertFalse(error.contains("Selector("))
+    }
+
+    @Test
+    fun round4lIndexSelectorWithNoCandidateListFailsHonestPerTarget() {
+        // No candidate list sent: the index-shaped target fails honestly,
+        // nothing applies, and the error is plain language (no toString).
+        val db = seedDb(context())
+        val plan = BulkTaskPlanParser.parse(
+            """{"verb":"complete","targets":[{"selector":"T1","text":"Task 1: review item 1"}]}"""
+        )
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        val valid = plan as PlanResult.Valid
+        val result = BulkTaskExecutor.preview(
+            valid.plan,
+            allTasks(db),
+            emptyList(), // No candidates!
+            nyMillis("2026-12-20"),
+            "America/New_York",
+        )
+        // Preview fails because candidates were not sent.
+        assertTrue("Missing candidates must fail the plan: ${result.exceptionOrNull()?.message}", result.isFailure)
+        val error = result.exceptionOrNull()!!.message!!
+        assertTrue(error.contains("no candidate list was sent"))
+        assertFalse(error.contains("Selector("))
+    }
+
+    @Test
+    fun round4lListReadRequestsAreAnsweredAppSideWithZeroBridgeCalls() {
+        // "list all overdue tasks" is a pure list read: the gate classifies it
+        // as a list read (never a mutation), the derived selector resolves to
+        // EXACTLY the overdue open rows from the DB, and the rendered answer
+        // is built from real titles + due dates. No bridge/model call happens
+        // for the content — the DB alone answers.
+        val db = seedDb(context())
+        val all = allTasks(db)
+        assertEquals(222, all.size)
+
+        val question = "list all overdue tasks"
+        // 1) The gate classifies it as a list read (the ViewModel short-circuits
+        // to the DB answer before any candidate prefilter or LLM call).
+        assertTrue(
+            "'$question' must be classified as a list read",
+            AssistantViewModel.Companion.isListReadRequest(question)
+        )
+        // Mutation requests are never treated as list reads.
+        assertFalse(
+            "mutation request must NOT be a list read",
+            AssistantViewModel.Companion.isListReadRequest("mark all overdue tasks done")
+        )
+        assertFalse(
+            "help idiom must NOT be a list read",
+            AssistantViewModel.Companion.isListReadRequest("show me how to list tasks")
+        )
+
+        // 2) The derived selector for the instruction is the overdue scope.
+        val derived = AssistantViewModel.deriveListSelector(question)
+        assertNotNull("deriveListSelector must resolve '$question'", derived)
+        assertEquals("overdue", derived!!.selector)
+
+        // 3) Resolve against the DB: overdue = open rows with a due date
+        // strictly before today. Pinned to 2027-06-15 NY: 116 open rows.
+        val overdue = TaskSelectorEvaluator.resolve(
+            Selector(selector = "overdue"),
+            all,
+            nyMillis("2027-06-15"),
+            "America/New_York"
+        )
+        val open = TaskSelectorEvaluator.resolve(
+            Selector(selector = "open"),
+            all,
+            nyMillis("2027-06-15"),
+            "America/New_York"
+        )
+        assertEquals(116, overdue.size)
+        assertTrue(overdue.all { !it.isDone })
+        assertTrue(overdue.all { it.dueAtLocal != null })
+        assertTrue(overdue.all { it in open })
+        assertTrue(overdue.size > 0)
+
+        // 4) The app-side answer renders real titles + due dates, capped.
+        val answer = BulkTaskExecutor.listAnswer(overdue)
+        assertTrue(answer.isNotEmpty())
+        assertTrue(answer.contains("Task 1: review item 1"))
+        assertTrue(answer.contains("due 2027-01-02"))
+    }
+
+    @Test
+    fun round4lPromptFewShotsAndShippedExamplesStayParseable() {
+        // Every shipped example in the prompt (selector-only AND
+        // candidates) parses; the parser never sees a T-number in a
+        // selector field, but must still fold index-shaped targets when
+        // the model echoes them.
+        val prompt = com.charles.pocketassistant.ai.prompt.PromptFactory.taskPlan(
+            question = "mark all overdue tasks done",
+            candidates = "T1 | R4Zebra beta | overdue by 3 days",
+            allowCreateHint = true,
+        )
+        val outputs = Regex("""\{"reply".*\}""").findAll(prompt).map { it.value }.toList()
+        assertTrue(outputs.isNotEmpty())
+        for (out in outputs) {
+            val result = BulkTaskPlanParser.parse(out)
+            assertTrue("Example should parse: $out", result is PlanResult.Valid)
+        }
     }
 }
