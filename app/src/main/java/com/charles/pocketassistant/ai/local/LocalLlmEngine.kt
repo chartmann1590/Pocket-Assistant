@@ -153,14 +153,49 @@ class LocalLlmEngine @Inject constructor(
      * to parse — the engine does NOT validate semantics here (the parser is the single
      * validation point). Failures are honest: caller gets a Result.failure and changes
      * nothing.
+     *
+     * Round-4k: prompt-budget enforcement. The candidate list is only included when
+     * it fits the model's context window (4096 for qwen25_1_5b_instruct minus 512
+     * output reserve minus 10% safety margin). At 228-task scale the list would
+     * blow the budget, so we omit it and rely on selector-only instructions.
+     * The model NEVER gets a prompt estimated over budget.
      */
     suspend fun answerTaskPlan(question: String, candidates: String, allowCreateHint: Boolean): Result<String> {
         if (!isAvailable()) {
             return Result.failure(RuntimeException("Local model is not installed."))
         }
         val modelPath = localModelManager.modelFile().absolutePath
-        val prompt = PromptFactory.taskPlan(question, candidates, allowCreateHint)
-        Log.d(TAG, "Bulk plan prompt length=${prompt.length}")
+        
+        // Round-4k: fetch context window and compute budget.
+        val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+        val contextWindow = LiteRtLmBridge.contextForProfile(profileId)
+        val maxPrompt = PromptFactory.maxPromptTokens(contextWindow)
+        
+        // First pass: try with candidate list.
+        val promptWithCandidates = PromptFactory.taskPlan(question, candidates, allowCreateHint, includeCandidates = true)
+        val tokensWithCandidates = PromptFactory.estimateTokens(promptWithCandidates)
+        
+        val useCandidates = tokensWithCandidates <= maxPrompt
+        
+        val prompt = if (useCandidates) {
+            promptWithCandidates
+        } else {
+            // Second pass: selector-only prompt without candidate list.
+            Log.i(TAG, "Bulk plan prompt over budget with candidates (est $tokensWithCandidates tokens > $maxPrompt max), switching to selector-only mode")
+            PromptFactory.taskPlan(question, candidates, allowCreateHint, includeCandidates = false)
+        }
+        
+        val finalTokens = PromptFactory.estimateTokens(prompt)
+        if (finalTokens > maxPrompt) {
+            // Even the selector-only prompt is over budget — refuse honestly.
+            Log.e(TAG, "Selector-only prompt still over budget (est $finalTokens tokens > $maxPrompt max)")
+            return Result.failure(RuntimeException(
+                "The prompt is too large for the local model's context window ($contextWindow tokens). " +
+                "Try a more specific request or reduce the number of matching tasks."
+            ))
+        }
+        
+        Log.d(TAG, "Bulk plan prompt length=${prompt.length} chars, est $finalTokens tokens (max $maxPrompt), includeCandidates=$useCandidates")
         val output = runPrompt(modelPath, prompt).getOrElse { error ->
             Log.e(TAG, "Bulk plan request failed", error)
             return Result.failure(RuntimeException(readableFailure(error)))
