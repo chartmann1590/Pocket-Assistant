@@ -20,29 +20,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Round-4f fix 3 (Sakura): install 21 FIRST and 17 LAST in one step.
-      # setup-java's multi-version form makes the LAST version the default
-      # (JAVA_HOME/PATH), so 17 wins for the daemon and Robolectric, while 21
-      # stays reachable via JAVA_HOME_21_X64 (setup-java exports
-      # JAVA_HOME_<major>_<ARCH> for every installed version; the app's
-      # build.gradle.kts picks it up as a bridge-JDK candidate).
-      # The previous 4e workflow called setup-java 17 then 21 as two steps —
-      # the LAST CALL WON, so the daemon/Robolectric ran on 21 and the step
-      # name "JVM unit tests (Robolectric on JDK 17)" was a lie.
-      - name: Set up JDKs (17 default for daemon+Robolectric, 21 for bridge fork)
+      # Round-4i fix (leftover 3 from 4h, now FORCED): the 0.21.0 AAR is
+      # Java 25 bytecode (class file major 69). JDK 17 daemon/Robolectric is
+      # fine for the app's own classes, but the contract-test fork loads AAR
+      # classes and needs a >= 25 JDK. setup-java's multi-version form makes
+      # the LAST version the default, so 17 stays the daemon default while 25
+      # is reachable via JAVA_HOME_25_X64 (build.gradle.kts picks it up).
+      - name: Set up JDKs (17 default for daemon+Robolectric, 25 for bridge fork)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: |
-            21
+            25
             17
 
-      - name: Show which JDKs are installed (daemon must be 17, bridge fork 21)
+      - name: Show which JDKs are installed (daemon must be 17, bridge fork 25)
         run: |
           echo "JAVA_HOME=$JAVA_HOME"
           java -version
-          echo "JAVA_HOME_21_X64=$JAVA_HOME_21_X64"
-          "$JAVA_HOME_21_X64/bin/java" -version
+          echo "JAVA_HOME_25_X64=$JAVA_HOME_25_X64"
+          "$JAVA_HOME_25_X64/bin/java" -version
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -53,7 +50,7 @@ jobs:
         run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Install compile SDK platform
-        run: sdkmanager --install "platforms;android-35" "platform-tools"
+        run: sdkmanager --install "platforms;android-36" "platform-tools"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -64,7 +61,7 @@ jobs:
       - name: JVM unit tests (Robolectric on JDK 17)
         run: ./gradlew testDebugUnitTest --no-daemon
 
-      - name: Bridge contract tests (AAR classes on JDK 21)
+      - name: Bridge contract tests (AAR classes on JDK 25)
         run: ./gradlew testDebugBridgeContract --no-daemon
 
       - name: Upload unit test reports
@@ -107,7 +104,7 @@ jobs:
         run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
       - name: Install compile SDK platform
-        run: sdkmanager --install "platforms;android-35" "platform-tools"
+        run: sdkmanager --install "platforms;android-36" "platform-tools"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew

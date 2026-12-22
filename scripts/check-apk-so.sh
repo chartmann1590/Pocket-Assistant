@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Round-4d: verify the built debug APK contains the litertlm 0.13.1 native libs
-# and NOT the stale vendored 0.8.0 ones.
+# Round-4i: verify the built debug APK contains the litertlm 0.21.0 native libs
+# and NOT the stale vendored 0.8.0 or 0.13.1 ones.
 #
-# Expected .so sizes (from the extracted 0.13.1 AAR, jni/ dir):
-#   arm64-v8a/liblitertlm_jni.so  14,882,984 bytes
-#   x86_64/liblitertlm_jni.so    18,047,168 bytes
+# Expected .so sizes (from the extracted 0.21.0 AAR, jni/ dir):
+#   arm64-v8a/liblitertlm_jni.so  10,005,600 bytes
+#   x86_64/liblitertlm_jni.so    11,172,000 bytes
 #
-# Stale 0.8.0 sizes (MUST NOT appear):
-#   arm64-v8a/liblitertlm_jni.so  18,658,168 bytes
-#   x86_64/liblitertlm_jni.so    21,829,880 bytes
+# Stale sizes (MUST NOT appear):
+#   0.8.0:  arm64 18,658,168 / x86_64 21,829,880
+#   0.13.1: arm64 14,882,984 / x86_64 18,047,168
 set -euo pipefail
 
 APK="${1:-app/build/outputs/apk/debug/app-debug.apk}"
@@ -40,8 +40,8 @@ check() {
     fi
 }
 
-check arm64-v8a 14882984
-check x86_64 18047168
+check arm64-v8a 10005600
+check x86_64 11172000
 
 # Ensure no other unexpected liblitertlm_jni.so copies (e.g. x86).
 EXTRA=$(find "$TMP/lib" -name 'liblitertlm_jni.so' 2>/dev/null | wc -l | tr -d ' ')
@@ -50,7 +50,7 @@ if [ "$EXTRA" -ne 2 ]; then
 fi
 
 if [ "$FAIL" -eq 0 ]; then
-    echo "PASS: APK .so check OK (litertlm 0.13.1 native libs, correct sizes)"
+    echo "PASS: APK .so check OK (litertlm 0.21.0 native libs, correct sizes)"
 else
     echo "FAIL: APK .so check failed" >&2
     exit 1
