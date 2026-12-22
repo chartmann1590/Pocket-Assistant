@@ -54,3 +54,56 @@ Rules: no merge, no Play/Console/email, AdMob stays, English only, one push, CI 
     $ unzip -l app-debug.apk | grep -c libLiteRt.so   -> 0 (NOT PRESENT)
     $ objdump -p <APK>/liblitertlm_jni.so | grep NEEDED
       NEEDED libLiteRt.so ... (all others system libs)  <-- unsatisfiable at runtime
+- 2026-12-21: Hardened scripts/check-apk-so.sh. Keeps the two size checks (arm64 10,005,600 /
+  x86_64 11,172,000) and adds a DT_NEEDED closure gate: extracts every lib/arm64-v8a/*.so,
+  reads each one's DT_NEEDED (objdump -p on macOS, readelf -d fallback for CI), and asserts
+  every non-system dep is itself present in lib/arm64-v8a/. System allowlist (newline-separated,
+  matched with grep -qxF so '+' in libstdc++/libc++abi is literal): libdl, libm, libc, liblog,
+  libandroid, libEGL, libGLESv2, libGLESv3, libz, libstdc++, libjnigraphics, libOpenSLES,
+  libmediandk, libvulkan, libGLESv1_CM, libaaos, libatomic, libbsd, libc++abi, libc++demo,
+  libstagefright, libstagefright_omx. DEVIATION FROM BRIEF: brief's allowlist omitted
+  libjnigraphics.so, but it is an NDK platform lib present on every device since API 1 and is
+  NEEDed by four already-shipped .so (libbarhopper_v3, libdigitalink, libmediapipe_tasks_text_jni,
+  libmlkit_google_ocr_pipeline). Without it the gate could never pass on a correct APK. Documented here.
+- 2026-12-21: NEGATIVE CONTROL on the NEW script against the broken 072c8e6 APK
+  (/tmp/r4j-evidence/app-debug-072c8e6-broken.apk):
+    $ bash scripts/check-apk-so.sh /tmp/r4j-evidence/app-debug-072c8e6-broken.apk
+    OK: lib/arm64-v8a/liblitertlm_jni.so = 10005600 bytes (expected 10005600)
+    OK: lib/x86_64/liblitertlm_jni.so = 11172000 bytes (expected 11172000)
+    --- DT_NEEDED closure check (arm64-v8a, objdump) ---
+    FAIL: liblitertlm_jni.so NEEDs libLiteRt.so but it is NOT in lib/arm64-v8a/ (missing bundled dependency)
+    FAIL: APK .so check failed
+    exit code: 1   <-- new gate correctly catches the defect, names libLiteRt.so, nothing else- 2026-12-21: First build after removing the litert exclusion FAILED in compileDebugKotlin:
+  kotlinx-serialization 1.7.3 metadata "requires at least Kotlin 2.0.0-RC1" vs project Kotlin
+  1.9.24 (errors in AiJsonParser.kt:69,100, BulkTaskApplier.kt:36,313, BulkTaskExecutor.kt:26,48).
+  Root-caused via full dependency tree (/tmp/r4j-evidence/deptree.txt): litertlm-android 0.21.0 ->
+  litert-api 2.5.0 -> lifecycle-runtime 2.10.0 bumps the whole lifecycle family to 2.10.0;
+  lifecycle-viewmodel-savedstate 2.10.0 POM declares kotlinx-serialization-core 1.7.3, which wins
+  over the app's 1.6.3 by highest-version resolution. (2.8.4 POM has ZERO serialization deps —
+  verified by grep.) Gradle constraints only raise minimums, cannot downgrade -> resolutionStrategy.force
+  is the only pinning mechanism.
+- 2026-12-21: API-stability check before forcing serialization back to 1.6.3 (keep lifecycle 2.10.0,
+  which compiles fine): javap over lifecycle-viewmodel-savedstate 2.10.0 + savedstate 1.4.0 shows
+  serialization usage limited to APIs stable across 1.6.x->1.7.x (KSerializer, SerializationStrategy,
+  DeserializationStrategy, SerializersKt.serializer, SerializersModule, SerialDescriptor,
+  CompositeDecoder/Encoder, BuiltinSerializersKt, StructureKind, PolymorphicSerializer,
+  internal.PluginGeneratedSerialDescriptor, internal.IntSerializer). App never uses SavedStateHandle
+  serialization delegates. Risk: LOW (unverified on device). Also verified litert-api 2.5.0's 75 classes
+  only reference stable lifecycle APIs — but lifecycle stays at 2.10.0 (no force needed there).
+- 2026-12-21: Applied fix in app/build.gradle.kts: configurations.all { resolutionStrategy.force
+  kotlinx-serialization-core:1.6.3, kotlinx-serialization-json:1.6.3 } with full evidence comment
+  (backup: app/build.gradle.kts.bak-20261221-230643-pre-force, untracked). Rebuilt:
+    $ ./gradlew assembleDebug
+    BUILD SUCCESSFUL in 51s
+    46 actionable tasks: 14 executed, 32 up-to-date
+- 2026-12-21: APK arm64-v8a .so listing (app-debug.apk, 328,118,326 B) now includes the three
+  litert natives: libLiteRt.so (8,660,792), libLiteRtClGlAccelerator.so (4,218,336),
+  liblitert_jni.so (237,240), alongside liblitertlm_jni.so (10,005,600) — all 14 arm64 .so total.
+- 2026-12-21: POSITIVE CONTROL on the fixed APK:
+    $ bash scripts/check-apk-so.sh app/build/outputs/apk/debug/app-debug.apk
+    OK: lib/arm64-v8a/liblitertlm_jni.so = 10005600 bytes (expected 10005600)
+    OK: lib/x86_64/liblitertlm_jni.so = 11172000 bytes (expected 11172000)
+    --- DT_NEEDED closure check (arm64-v8a, objdump) ---
+    OK: all DT_NEEDED entries resolve within lib/arm64-v8a/ (closure complete)
+    PASS: APK .so check OK (litertlm 0.21.0 native libs, correct sizes, DT_NEEDED closure complete)
+    exit code: 0   <-- gate correctly passes the fixed APK
