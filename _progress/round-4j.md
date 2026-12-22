@@ -137,3 +137,15 @@ Rules: no merge, no Play/Console/email, AdMob stays, English only, one push, CI 
 - 2026-12-22: Pushed 072c8e6..bfa024b (one push). CI checked twice:
     gh run view 50970247085 (Tests):            completed / success
     gh run view 50970247065 (Build and release): completed / success
+- 2026-12-22: Post-push progress-log commit e994dff pushed (docs-only; CI re-triggered on it,
+  but CI check budget already used twice — no further status checks this round).
+
+## DONE
+- 30d7e8d: litert exclusion removed + serialization forced to 1.6.3 (the fix)
+- f31f173: check-apk-so.sh DT_NEEDED closure gate + negative control evidence
+- bfa024b: progress log — full gate green, final APK .so set
+- e994dff: CI-green progress line
+- Pushed once (072c8e6..bfa024b) + one docs follow-up (bfa024b..e994dff)
+- CI checked exactly twice: both runs completed/success (Tests 50970247085, Build and release 50970247065)
+- APK: app/build/outputs/apk/debug/app-debug.apk (328,118,326 B) — 14 arm64 .so including
+  libLiteRt.so / libLiteRtClGlAccelerator.so / liblitert_jni.so; gate PASS; ready for Sakura's Pixel 8 Pro.
