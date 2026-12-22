@@ -19,14 +19,34 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 /**
  * Reflection bridge to LiteRT-LM (com.google.ai.edge.litertlm).
  *
- * Round-4d rewrite fixing the three proven 4c/4b device defects:
+ * 2026-12-21 (round 4i): upgraded the runtime to 0.21.0 and re-derived EVERY
+ * reflection seam from the real 0.21.0 AAR bytecode (javap on
+ * .litertlm-0.21.0/aar/classes.jar, major version 69 = Java 25):
+ *  (a) EngineConfig has an 11-arg marker ctor; mask 0x1AC (modelPath, backend,
+ *      maxNumTokens, cacheDir explicit; vision/audio/maxNumImages/
+ *      activationDataType/speculativeDecoding defaulted; bit 2 backend CLEAR).
+ *  (b) 0.21.0 ships ONE liblitertlm_jni.so per ABI (arm64 10,005,600 /
+ *      x86_64 11,172,000 bytes).
+ *  (c) Message.getContents() still returns a Contents wrapper holding
+ *      List<Content> (unwrapping unchanged, verified on 0.21.0 bytecode).
+ *  (d) createConversation$default is now a STATIC 4-arg method on Engine
+ *      (receiver as first parameter): .invoke(null, engine, null, 1, null).
+ *      The old instance-style lookup threw IllegalArgumentException — this was
+ *      the route-C reflection bug that kept route C from ever running.
+ *  (e) sendMessage$default is now a 12-arg static helper with THREE overloads
+ *      (Message/Contents/String receiver); mask 0x1FE (bits 1-8 defaulted).
+ *  (f) ConversationConfig marker ctor gained prefillPrefaceOnInit (default
+ *      FALSE, verified via bytecode) and thinkingConfig at slot 10; Qwen3
+ *      profiles get ThinkingConfig(false, 0) explicitly.
+ *  (g) Cache dirs are now version-keyed ("litertlm-cache-<version>-<profile>")
+ *      so a runtime upgrade invalidates stale caches.
+ *
+ * Round-4d history (still relevant):
  *  (a) EngineConfig has ONE `backend` field (not cpu/gpu/npu slots). The old code
  *      passed null backends + mask 0x1C, which NPE'd inside EngineConfig's init:
  *      "Parameter specified as non-null is null: ... parameter backend". Now the
  *      backend instance is passed in slot 1 (bits 2,3,5 set => 0x2C: vision,
  *      audio default to null; maxNumImages defaults).
- *  (b) The vendored 0.8.0 .so files were deleted; the 0.13.1 AAR ships matching
- *      native libs (arm64 14,882,984 / x86_64 18,047,168 bytes).
  *  (c) Message.getContents() returns a `Contents` wrapper (which holds
  *      List<Content> via its own getContents()), NOT a List. The old code cast
  *      the Contents object straight to List => ClassCastException. extractText
@@ -38,14 +58,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
  * EngineConfig / ConversationConfig use Kotlin marker constructors:
  * constructor(..., int $mask, DefaultConstructorMarker). Bit i SET means
  * parameter i uses its default value, so nulls at set-bit positions are safe.
- * Conversation.sendMessage has a primary 2-arg form (Message, Map) plus a
- * static sendMessage$default(Conversation, Message, Map, int, Object) helper.
+ * Conversation.sendMessage has a primary form (Message, Map) plus a
+ * static 12-arg sendMessage$default helper (0.21.0).
  * The context window comes from the selected model profile
  * (LocalModelProfile.contextWindowTokens), never from filename guessing.
  *
  * The app couples to this library purely through reflection, so no compile-time
  * dependency exists here; the unit tests exercise the same reflection paths
- * against the real 0.13.1 classes on the test classpath.
+ * against the real 0.21.0 classes on the test classpath.
  */
 @Singleton
 public final class LiteRtLmBridge implements AutoCloseable {
@@ -57,40 +77,74 @@ public final class LiteRtLmBridge implements AutoCloseable {
     private static final String BACKEND_GPU_CLASS = "com.google.ai.edge.litertlm.Backend$GPU";
     private static final String BACKEND_CPU_CLASS = "com.google.ai.edge.litertlm.Backend$CPU";
     private static final String CONVERSATION_CONFIG_CLASS = "com.google.ai.edge.litertlm.ConversationConfig";
+    private static final String CONVERSATION_CLASS = "com.google.ai.edge.litertlm.Conversation";
     private static final String MESSAGE_CLASS = "com.google.ai.edge.litertlm.Message";
     private static final String MESSAGE_COMPANION_CLASS = "com.google.ai.edge.litertlm.Message$Companion";
     private static final String CONTENTS_CLASS = "com.google.ai.edge.litertlm.Contents";
     private static final String CONTENT_TEXT_CLASS = "com.google.ai.edge.litertlm.Content$Text";
     private static final String SAMPLER_CONFIG_CLASS = "com.google.ai.edge.litertlm.SamplerConfig";
+    private static final String THINKING_CONFIG_CLASS = "com.google.ai.edge.litertlm.ThinkingConfig";
     private static final String DEFAULT_CONSTRUCTOR_MARKER_CLASS =
         "kotlin.jvm.internal.DefaultConstructorMarker";
 
-    // EngineConfig primary ctor (0.13.1, verified via javap):
-    // (String modelPath, Backend backend, Backend visionBackend, Backend audioBackend,
-    //  Integer maxNumTokens, Integer maxNumImages, String cacheDir)
-    // then (int $mask, DefaultConstructorMarker). Mask bit i SET => parameter i uses
-    // its default. We pass modelPath + backend + maxNumTokens + cacheDir explicitly
-    // and let visionBackend (bit 2), audioBackend (bit 3) and maxNumImages (bit 5)
-    // default: bits 2,3,5 set => 0b00101100 = 0x2C.
-    // NOTE: bit 1 (backend) is CLEAR because we pass the real backend instance —
-    // passing null there with bit 1 set NPEs inside EngineConfig's init block.
-    private static final int ENGINE_CONFIG_MASK = 0x2C;
+    /**
+     * Single source of truth for the LiteRT-LM runtime this bridge targets.
+     * There is no version API in the AAR (no BuildConfig/getVersion class), so
+     * the constant is hardcoded here and logged at init and in self-test
+     * summaries. Bump ONLY together with the dependency in app/build.gradle.kts.
+     */
+    public static final String RUNTIME_VERSION = "0.21.0";
 
-    // ConversationConfig primary ctor (0.13.1, verified via javap):
+    // EngineConfig marker ctor (0.21.0, verified via javap on the real AAR):
+    // (String modelPath, Backend backend, Backend visionBackend, Backend audioBackend,
+    //  Integer maxNumTokens, Integer maxNumImages, String cacheDir,
+    //  ActivationDataType activationDataType, SpeculativeDecodingConfig speculativeDecodingConfig)
+    // then (int $mask, DefaultConstructorMarker) = 11 args.
+    // Bit layout DERIVED from the ctor bytecode (each bit tested with iand):
+    // 1 modelPath, 2 backend, 4 visionBackend, 8 audioBackend, 16 maxNumTokens,
+    // 32 maxNumImages, 64 cacheDir, 128 activationDataType, 256 speculativeDecoding.
+    // We pass modelPath, backend, maxNumTokens and cacheDir explicitly (those
+    // bits CLEAR); vision, audio, maxNumImages, activationDataType and
+    // speculativeDecoding default: 0x4|0x8|0x20|0x80|0x100 = 0x1AC.
+    // NOTE: bit 2 (backend) is CLEAR because we pass the real backend instance —
+    // passing null there with bit 2 set NPEs inside EngineConfig's init block.
+    private static final int ENGINE_CONFIG_MASK = 0x1AC;
+
+    // ConversationConfig marker ctor (0.21.0, verified via javap):
     // (Contents systemInstruction, List<Message> initialMessages,
     //  List<? extends ToolProvider> tools, SamplerConfig samplerConfig,
     //  boolean automaticToolCalling, List<Channel> channels,
-    //  Map<String,Object> extraContext, LoraConfig loraConfig)
-    // then (int $mask, DefaultConstructorMarker). We pass only the sampler: every
-    // other bit set => 0b11110111 = 0xF7 (bit 3 clear so the sampler value is used).
-    private static final int CONVERSATION_CONFIG_MASK = 0xF7;
+    //  Map<String,Object> extraContext, LoraConfig loraConfig,
+    //  boolean prefillPrefaceOnInit, Integer maxOutputToken,
+    //  ThinkingConfig thinkingConfig, boolean enableResponseFormat,
+    //  Boolean enableSpeculativeDecoding, String chatTemplate,
+    //  SpeculativeDecodingConfig speculativeDecodingConfig)
+    // then (int $mask, DefaultConstructorMarker) = 17 args.
+    // Slot bit layout DERIVED from the ctor bytecode (iand against the mask):
+    // 1 systemInstruction, 2 initialMessages, 4 tools, 8 samplerConfig,
+    // 16 automaticToolCalling, 32 channels, 64 extraContext, 128 lora,
+    // 256 prefillPrefaceOnInit, 512 maxOutputToken, 1024 thinkingConfig,
+    // 2048 enableResponseFormat, 4096 enableSpeculativeDecoding,
+    // 8192 chatTemplate, 16384 speculativeDecoding.
+    // Legacy config: sampler (slot 3) provided; systemInstruction (slot 0) and
+    // thinkingConfig (slot 10) passed EXPLICITLY (null for non-Qwen profiles,
+    // ThinkingConfig(false,0) for Qwen3) so those bits are CLEAR and the
+    // library cannot silently substitute a default thinking config; everything
+    // else defaults: 0x7FFF & ~0x1 & ~0x8 & ~0x400 = 0x7BF6.
+    private static final int CONVERSATION_CONFIG_MASK = 0x7BF6;
 
-    // Official pattern (0.13.1, verified live): systemInstruction + sampler provided,
-    // all other fields defaulted. Derived: 0xF7 & ~0x01 & ~0x08 = 0xF6.
-    // Bit 0 clear = systemInstruction provided (not defaulted).
-    // Bit 3 clear = sampler provided (not defaulted).
-    // All other bits set = fields use their defaults.
-    private static final int OFFICIAL_CONVERSATION_CONFIG_MASK = 0xF6;
+    // Official pattern: systemInstruction (slot 0) + sampler (slot 3) provided,
+    // everything else defaulted INCLUDING thinkingConfig (bit 10 SET):
+    // 0x7FFF & ~0x1 & ~0x8 = 0x7FF6.
+    private static final int OFFICIAL_CONVERSATION_CONFIG_MASK = 0x7FF6;
+
+    // Conversation.sendMessage$default(Conversation, T, Map, RepetitionPenaltyConfig,
+    // NoRepeatNgramConfig, SuppressTokensConfig, Integer, ThinkingConfig,
+    // ResponseFormat, ToolChoice, int, Object) = 12 args (verified via javap;
+    // THREE overloads keyed on T = Message/Contents/String).
+    // Message-only send mask: bit 1 (options Map) + bits 2-8 defaulted, bit 0
+    // (the message itself) CLEAR => 0x2|0x4|0x8|0x10|0x20|0x40|0x80|0x100 = 0x1FE.
+    private static final int SEND_MESSAGE_DEFAULT_MASK = 0x1FE;
 
     private final Context appContext;
     private final Object lock = new Object();
@@ -127,7 +181,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
             Object conversation = null;
             try {
                 Object samplerConfig = createLowTemperatureSampler();
-                Object conversationConfig = buildConversationConfig(samplerConfig);
+                Object conversationConfig = buildConversationConfig(samplerConfig, profileId);
                 conversation = engine.getClass()
                     .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
                     .invoke(engine, conversationConfig);
@@ -139,9 +193,16 @@ public final class LiteRtLmBridge implements AutoCloseable {
                 Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
                 Method sendMessageDefault = conversationClass.getMethod(
                     "sendMessage$default",
-                    conversationClass, Class.forName(MESSAGE_CLASS), java.util.Map.class, int.class, Object.class
+                    conversationClass, Class.forName(MESSAGE_CLASS), java.util.Map.class,
+                    Class.forName("com.google.ai.edge.litertlm.RepetitionPenaltyConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.NoRepeatNgramConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.SuppressTokensConfig"),
+                    Integer.class, Class.forName(THINKING_CONFIG_CLASS),
+                    Class.forName("com.google.ai.edge.litertlm.ResponseFormat"),
+                    Class.forName("com.google.ai.edge.litertlm.ToolChoice"),
+                    int.class, Object.class
                 );
-                Object messageOutput = sendMessageDefault.invoke(null, conversation, message, null, 2, null);
+                Object messageOutput = sendMessageDefault.invoke(null, conversation, message, null, null, null, null, null, null, null, SEND_MESSAGE_DEFAULT_MASK, null);
                 String output = extractText(messageOutput);
                 Log.i(TAG, "Generated response backend=" + loadedBackend + " profile=" + loadedProfileId
                     + " contextWindow=" + loadedContextWindow + " promptLength=" + prompt.length()
@@ -170,19 +231,30 @@ public final class LiteRtLmBridge implements AutoCloseable {
             Object conversation = null;
             try {
                 Object samplerConfig = createLowTemperatureSampler();
-                Object conversationConfig = buildConversationConfig(samplerConfig);
+                Object conversationConfig = buildConversationConfig(samplerConfig, profileId);
                 conversation = engine.getClass()
                     .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
                     .invoke(engine, conversationConfig);
                 Object message = buildUserMessage(prompt);
                 // Round-4h read-back evidence: log role+text BEFORE sending.
                 Log.i(TAG, "Sending " + describeMessage(message));
-                Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
+                // 2026-12-21 (round 4i): 0.21.0 Message overload is a 12-arg static
+                // helper; mask 0x1FE (bits 1-8 defaulted, bit 0 receiver clear).
+                Class<?> conversationClass = Class.forName(CONVERSATION_CLASS);
                 Method sendMessageDefault = conversationClass.getMethod(
                     "sendMessage$default",
-                    conversationClass, Class.forName(MESSAGE_CLASS), java.util.Map.class, int.class, Object.class
+                    conversationClass, Class.forName(MESSAGE_CLASS), java.util.Map.class,
+                    Class.forName("com.google.ai.edge.litertlm.RepetitionPenaltyConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.NoRepeatNgramConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.SuppressTokensConfig"),
+                    Integer.class, Class.forName(THINKING_CONFIG_CLASS),
+                    Class.forName("com.google.ai.edge.litertlm.ResponseFormat"),
+                    Class.forName("com.google.ai.edge.litertlm.ToolChoice"),
+                    int.class, Object.class
                 );
-                Object messageOutput = sendMessageDefault.invoke(null, conversation, message, null, 2, null);
+                Object messageOutput = sendMessageDefault.invoke(
+                    null, conversation, message, null, null, null, null, null, null, null, null,
+                    SEND_MESSAGE_DEFAULT_MASK, null);
                 String output = extractText(messageOutput);
                 Log.i(TAG, "Generated response backend=" + loadedBackend + " profile=" + loadedProfileId
                     + " contextWindow=" + loadedContextWindow + " promptLength=" + prompt.length()
@@ -260,7 +332,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
     /**
      * Extracts text from a sendMessage() result.
      *
-     * 0.13.1 shape (verified via javap): Message.getContents() returns a
+     * 0.21.0 shape (verified via javap): Message.getContents() returns a
      * `Contents` object (NOT a List) which holds List<Content> behind its own
      * getContents(). Content$Text extends Content and carries getText().
      * Also accepts a raw Contents or a plain String for robustness.
@@ -365,7 +437,8 @@ public final class LiteRtLmBridge implements AutoCloseable {
                 loadedBackend = backendName;
                 loadedProfileId = profileId;
                 loadedContextWindow = contextForProfile(profileId);
-                Log.i(TAG, "Initialized LiteRT-LM backend=" + loadedBackend + " profile=" + profileId
+                Log.i(TAG, "Initialized LiteRT-LM runtimeVersion=" + RUNTIME_VERSION
+                    + " backend=" + loadedBackend + " profile=" + profileId
                     + " contextWindow=" + loadedContextWindow + " for " + modelPath);
                 return;
             } catch (Exception error) {
@@ -388,13 +461,15 @@ public final class LiteRtLmBridge implements AutoCloseable {
     }
 
     /**
-     * Builds EngineConfig through the 0.13.1 marker constructor:
+     * Builds EngineConfig through the 0.21.0 marker constructor:
      * (String modelPath, Backend backend, Backend visionBackend, Backend audioBackend,
-     *  Integer maxNumTokens, Integer maxNumImages, String cacheDir, int $mask,
-     *  DefaultConstructorMarker).
+     *  Integer maxNumTokens, Integer maxNumImages, String cacheDir,
+     *  ActivationDataType activationDataType, SpeculativeDecodingConfig speculativeDecodingConfig,
+     *  int $mask, DefaultConstructorMarker) = 11 args.
      *
-     * The backend instance goes in slot 1 (bit 1 CLEAR — see ENGINE_CONFIG_MASK
-     * above); vision/audio default via bits 2,3; maxNumImages defaults via bit 5.
+     * The backend instance goes in slot 1 (bit 2 CLEAR — see ENGINE_CONFIG_MASK
+     * above); vision/audio default via bits 4,8; maxNumImages defaults via bit 32.
+     * ActivationDataType and SpeculativeDecodingConfig default via bits 128,256.
      *
      * Static seam for contract tests (no instance state needed).
      */
@@ -411,29 +486,38 @@ public final class LiteRtLmBridge implements AutoCloseable {
             Integer.class,
             Integer.class,
             String.class,
+            Class.forName("com.google.ai.edge.litertlm.ActivationDataType"),
+            Class.forName("com.google.ai.edge.litertlm.SpeculativeDecodingConfig"),
             int.class,
             markerClass
         );
         return ctor.newInstance(
             modelPath,
-            backend, // slot 1: the real backend (GPU or CPU) — NOT null (defect (a) fix)
-            null, // visionBackend defaults (bit 2 set)
-            null, // audioBackend defaults (bit 3 set)
+            backend, // slot 1: the real backend (GPU or CPU) — NOT null
+            null, // visionBackend defaults (bit 4 set)
+            null, // audioBackend defaults (bit 8 set)
             contextWindowTokens,
-            null, // maxNumImages defaults (bit 5 set)
+            null, // maxNumImages defaults (bit 32 set)
             cacheDirPath,
+            null, // activationDataType defaults (bit 128 set)
+            null, // speculativeDecodingConfig defaults (bit 256 set)
             ENGINE_CONFIG_MASK,
             null
         );
     }
 
     /**
-     * Builds ConversationConfig through the 0.13.1 marker constructor with only
-     * the sampler supplied. Static seam for contract tests.
+     * Builds ConversationConfig through the 0.21.0 marker constructor with only
+     * the sampler supplied and Qwen3 thinking detection. Static seam for contract tests.
+     *
+     * For Qwen3 profiles, ThinkingConfig(false,0) is passed explicitly (bit 10 CLEAR)
+     * so the library cannot silently substitute a default thinking config. For other
+     * profiles, thinkingConfig is null with bit 10 CLEAR (explicit null).
+     * Everything else defaults: mask 0x7BF6 (bits 0,3,10 CLEAR; rest SET).
      */
     @Nullable
-    static Object buildConversationConfig(@Nullable Object samplerConfig) throws Exception {
-        Class<?> conversationConfigClass = Class.forName(CONVERSATION_CONFIG_CLASS);
+    static Object buildConversationConfig(@Nullable Object samplerConfig, @Nullable String profileId) throws Exception {
+        Class<?> conversationConfigClass = Class.forName("com.google.ai.edge.litertlm.ConversationConfig");
         Class<?> markerClass = Class.forName(DEFAULT_CONSTRUCTOR_MARKER_CLASS);
         Constructor<?> ctor = conversationConfigClass.getConstructor(
             Class.forName(CONTENTS_CLASS),
@@ -444,24 +528,44 @@ public final class LiteRtLmBridge implements AutoCloseable {
             List.class,
             java.util.Map.class,
             Class.forName("com.google.ai.edge.litertlm.LoraConfig"),
+            boolean.class,
+            Integer.class,
+            Class.forName(THINKING_CONFIG_CLASS),
+            boolean.class,
+            Boolean.class,
+            String.class,
+            Class.forName("com.google.ai.edge.litertlm.SpeculativeDecodingConfig"),
             int.class,
             markerClass
         );
+        // Qwen3 profiles need explicit ThinkingConfig(false,0) to disable thinking.
+        Object thinkingConfig = null;
+        if (profileId != null && profileId.contains("qwen3")) {
+            Class<?> thinkingConfigClass = Class.forName(THINKING_CONFIG_CLASS);
+            thinkingConfig = thinkingConfigClass.getConstructor(boolean.class, int.class).newInstance(false, 0);
+        }
         return ctor.newInstance(
             null, // systemInstruction defaults (bit 0 set)
             null, // initialMessages defaults (bit 1 set)
             null, // tools defaults (bit 2 set)
-            samplerConfig,
-            false, // automaticToolCalling (bit 4 set => default; value ignored, pass false)
+            samplerConfig, // slot 3: provided (bit 3 CLEAR)
+            false, // automaticToolCalling (bit 4 set => default; value ignored)
             null, // channels defaults (bit 5 set)
             null, // extraContext defaults (bit 6 set)
             null, // lora defaults (bit 7 set)
+            false, // prefillPrefaceOnInit (bit 8 set => default; value ignored)
+            null, // maxOutputToken (bit 9 set => default)
+            thinkingConfig, // slot 10: explicit null for non-Qwen, ThinkingConfig(false,0) for Qwen3 (bit 10 CLEAR)
+            false, // enableResponseFormat (bit 11 set => default)
+            null, // enableSpeculativeDecoding (bit 12 set => default)
+            null, // chatTemplate (bit 13 set => default)
+            null, // speculativeDecodingConfig (bit 14 set => default)
             CONVERSATION_CONFIG_MASK,
             null
         );
     }
 
-    /** Message.Companion.user(String) — the 0.13.1 way to build a user turn. */
+    /** Message.Companion.user(String) — the standard way to build a user turn (unchanged in 0.21.0). */
     @NonNull
     private Object buildUserMessage(@NonNull String prompt) throws Exception {
         Object companion = Class.forName(MESSAGE_CLASS).getField("Companion").get(null);
@@ -472,11 +576,13 @@ public final class LiteRtLmBridge implements AutoCloseable {
 
     /**
      * Builds the OFFICIAL ConversationConfig (Google's documented pattern):
-     * systemInstruction + sampler provided, everything else defaulted.
+     * systemInstruction + sampler provided, everything else defaulted INCLUDING
+     * thinkingConfig (bit 10 SET).
      *
-     * Mask 0xF6 = 0xF7 & ~0x01 & ~0x08:
+     * Mask 0x7FF6 = 0x7FFF & ~0x1 & ~0x8:
      *  - bit 0 CLEAR => systemInstruction (slot 0) uses the passed value
      *  - bit 3 CLEAR => samplerConfig (slot 3) uses the passed value
+     *  - bit 10 SET => thinkingConfig (slot 10) uses its default (null)
      *  - all other bits set => those fields use their defaults
      *
      * The legacy buildConversationConfig() passed systemInstruction=null with
@@ -487,7 +593,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
      */
     @Nullable
     static Object buildOfficialConversationConfig(@Nullable Object samplerConfig) throws Exception {
-        Class<?> conversationConfigClass = Class.forName(CONVERSATION_CONFIG_CLASS);
+        Class<?> conversationConfigClass = Class.forName("com.google.ai.edge.litertlm.ConversationConfig");
         Class<?> markerClass = Class.forName(DEFAULT_CONSTRUCTOR_MARKER_CLASS);
         Constructor<?> ctor = conversationConfigClass.getConstructor(
             Class.forName(CONTENTS_CLASS),
@@ -498,6 +604,13 @@ public final class LiteRtLmBridge implements AutoCloseable {
             List.class,
             java.util.Map.class,
             Class.forName("com.google.ai.edge.litertlm.LoraConfig"),
+            boolean.class,
+            Integer.class,
+            Class.forName(THINKING_CONFIG_CLASS),
+            boolean.class,
+            Boolean.class,
+            String.class,
+            Class.forName("com.google.ai.edge.litertlm.SpeculativeDecodingConfig"),
             int.class,
             markerClass
         );
@@ -516,6 +629,13 @@ public final class LiteRtLmBridge implements AutoCloseable {
             null, // channels defaults (bit 5 set)
             null, // extraContext defaults (bit 6 set)
             null, // lora defaults (bit 7 set)
+            false, // prefillPrefaceOnInit (bit 8 set => default; value ignored)
+            null, // maxOutputToken (bit 9 set => default)
+            null, // slot 10: thinkingConfig DEFAULTED (bit 10 SET)
+            false, // enableResponseFormat (bit 11 set => default)
+            null, // enableSpeculativeDecoding (bit 12 set => default)
+            null, // chatTemplate (bit 13 set => default)
+            null, // speculativeDecodingConfig (bit 14 set => default)
             OFFICIAL_CONVERSATION_CONFIG_MASK,
             null
         );
@@ -583,12 +703,23 @@ public final class LiteRtLmBridge implements AutoCloseable {
                 Object readBackMessage = buildUserMessage(prompt);
                 Log.i(TAG, "Sending read-back " + describeMessage(readBackMessage)
                     + " via String overload (conversation, not Message send)");
-                Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
+                Class<?> conversationClass = Class.forName(CONVERSATION_CLASS);
+                // 2026-12-21 (round 4i): 0.21.0 String overload is a 12-arg static
+                // helper; mask 0x1FE (bits 1-8 defaulted, bit 0 receiver clear).
                 Method sendMessageDefault = conversationClass.getMethod(
                     "sendMessage$default",
-                    conversationClass, String.class, java.util.Map.class, int.class, Object.class
+                    conversationClass, String.class, java.util.Map.class,
+                    Class.forName("com.google.ai.edge.litertlm.RepetitionPenaltyConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.NoRepeatNgramConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.SuppressTokensConfig"),
+                    Integer.class, Class.forName(THINKING_CONFIG_CLASS),
+                    Class.forName("com.google.ai.edge.litertlm.ResponseFormat"),
+                    Class.forName("com.google.ai.edge.litertlm.ToolChoice"),
+                    int.class, Object.class
                 );
-                Object messageOutput = sendMessageDefault.invoke(null, conversation, prompt, null, 2, null);
+                Object messageOutput = sendMessageDefault.invoke(
+                    null, conversation, prompt, null, null, null, null, null, null, null, null,
+                    SEND_MESSAGE_DEFAULT_MASK, null);
                 String output = extractText(messageOutput);
                 Log.i(TAG, "Generated response (official) currentBackend=" + loadedBackend
                     + " profile=" + loadedProfileId
@@ -604,12 +735,15 @@ public final class LiteRtLmBridge implements AutoCloseable {
     /**
      * Round-4h Route C send path: FULLY default configuration.
      *
-     * Engine.createConversation$default(engine, null, 1, null):
-     * mask bit 0 SET => ConversationConfig constructed with mask 0xFF inline
-     * (every field defaulted, no systemInstruction, no sampler). Verified via
-     * bytecode: no no-arg createConversation() exists in 0.13.1.
+     * Round-4i fix (2026-12-21): createConversation$default is a STATIC method
+     * in the 0.21.0 AAR (receiver passed as first parameter):
+     *   descriptor: (Engine;ConversationConfig;Message;ILjava/lang/Object;)Conversation
+     * The old instance-style lookup threw IllegalArgumentException — this is the
+     * route-C reflection bug that kept route C from ever running on Sakura's
+     * device run (cac110d). Now invoked statically with the receiver first.
      *
-     * Then the String sendMessage overload (same mask=2 as generateOfficial).
+     * Then the String sendMessage overload (12-arg static helper in 0.21.0,
+     * mask=0x1FE).
      *
      * No Message object exists pre-send on this route (the library builds it
      * internally), so there is no read-back log here.
@@ -621,24 +755,41 @@ public final class LiteRtLmBridge implements AutoCloseable {
             long startedAt = System.currentTimeMillis();
             int contextWindow = contextForProfile(profileId);
             Log.i(TAG, "generateDefault(requestedBackend=" + backendName + ") profile=" + profileId
-                + " contextWindow=" + contextWindow + " promptLength=" + prompt.length());
+                + " contextWindow=" + contextWindow + " promptLength=" + prompt.length()
+                + " runtimeVersion=" + RUNTIME_VERSION);
             ensureEngineLocked(modelPath, profileId, backendName);
             Object conversation = null;
             try {
                 Class<?> engineClass = Class.forName(ENGINE_CLASS);
+                // 0.21.0 (verified via javap): static 4-arg helper
                 // createConversation$default(Engine, ConversationConfig, int, Object)
-                // mask bit 0 set => default ConversationConfig (mask 0xFF inline).
+                // — receiver first, mask bit 0 set => inline ConversationConfig with
+                // mask 32767 (every field defaulted). The old instance-style lookup
+                // (.invoke(engine, null, 1, null)) is gone — that was the route-C
+                // reflection bug.
                 Method createConversationDefault = engineClass.getMethod(
                     "createConversation$default",
-                    engineClass, Class.forName(CONVERSATION_CONFIG_CLASS), int.class, Object.class
+                    engineClass, Class.forName(CONVERSATION_CONFIG_CLASS),
+                    int.class, Object.class
                 );
-                conversation = createConversationDefault.invoke(engine, null, 1, null);
-                Class<?> conversationClass = Class.forName("com.google.ai.edge.litertlm.Conversation");
+                conversation = createConversationDefault.invoke(
+                    null, engine, null, 1, null);
+                Class<?> conversationClass = Class.forName(CONVERSATION_CLASS);
+                // 0.21.0 String sendMessage overload: 12-arg static helper.
                 Method sendMessageDefault = conversationClass.getMethod(
                     "sendMessage$default",
-                    conversationClass, String.class, java.util.Map.class, int.class, Object.class
+                    conversationClass, String.class, java.util.Map.class,
+                    Class.forName("com.google.ai.edge.litertlm.RepetitionPenaltyConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.NoRepeatNgramConfig"),
+                    Class.forName("com.google.ai.edge.litertlm.SuppressTokensConfig"),
+                    Integer.class, Class.forName(THINKING_CONFIG_CLASS),
+                    Class.forName("com.google.ai.edge.litertlm.ResponseFormat"),
+                    Class.forName("com.google.ai.edge.litertlm.ToolChoice"),
+                    int.class, Object.class
                 );
-                Object messageOutput = sendMessageDefault.invoke(null, conversation, prompt, null, 2, null);
+                Object messageOutput = sendMessageDefault.invoke(
+                    null, conversation, prompt, null, null, null, null, null, null, null, null,
+                    SEND_MESSAGE_DEFAULT_MASK, null);
                 String output = extractText(messageOutput);
                 Log.i(TAG, "Generated response (default config) currentBackend=" + loadedBackend
                     + " profile=" + loadedProfileId
@@ -658,7 +809,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
 
     /**
      * Low-temperature sampler for structured JSON output.
-     * SamplerConfig(int topK, double topP, double temperature, int seed) is unchanged in 0.13.1.
+     * SamplerConfig(int topK, double topP, double temperature, int seed) — verified unchanged in 0.21.0 via javap.
      */
     @Nullable
     private Object createLowTemperatureSampler() {
@@ -696,10 +847,12 @@ public final class LiteRtLmBridge implements AutoCloseable {
     }
 
     /**
-     * Per-profile cache directory (round-4d defect fix: the old shared
-     * "litertlm-cache" dir meant profile switches reused a stale cache).
-     * Keyed by profile id; falls back to "default" for a null profile.
-     *
+     * Per-profile cache directory, version-keyed.
+     * Round-4d defect fix: the old shared "litertlm-cache" dir meant profile
+     * switches reused a stale cache. Round-4i addition: the dir name also
+     * embeds RUNTIME_VERSION, so upgrading the runtime (e.g. 0.13.1 -> 0.21.0)
+     * invalidates caches written by the old runtime instead of silently
+     * reusing them — a version bump can change KV-cache format/compat.
      * Static, null-Context-safe seam for contract tests: when appContext is null
      * (JVM test), returns a temp-backed dir under java.io.tmpdir.
      */
@@ -712,7 +865,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
         } else {
             base = INSTANCE_FOR_SEAM.appContext.getNoBackupFilesDir();
         }
-        File dir = new File(base, "litertlm-cache-" + key);
+        File dir = new File(base, "litertlm-cache-" + RUNTIME_VERSION + "-" + key);
         if (!dir.exists()) {
             dir.mkdirs();
         }

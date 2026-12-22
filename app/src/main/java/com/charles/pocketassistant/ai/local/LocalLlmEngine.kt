@@ -223,7 +223,8 @@ class LocalLlmEngine @Inject constructor(
         // Route A: official pattern on GPU. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route A: official pattern GPU ===")
         val aResults = runSelfTestRoute("A", modelPath, profileId, prompts, backendName = "GPU")
-        routeResults += RouteResult("A", "official", "GPU", aResults)
+        val aBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        routeResults += RouteResult("A", "official", aBackend, aResults)
         if (aResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "A")
         }
@@ -231,7 +232,8 @@ class LocalLlmEngine @Inject constructor(
         // Route B: official pattern on CPU. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route B: official pattern CPU ===")
         val bResults = runSelfTestRoute("B", modelPath, profileId, prompts, backendName = "CPU")
-        routeResults += RouteResult("B", "official", "CPU", bResults)
+        val bBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        routeResults += RouteResult("B", "official", bBackend, bResults)
         if (bResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "B")
         }
@@ -239,7 +241,8 @@ class LocalLlmEngine @Inject constructor(
         // Route C: fully default config on default backend order. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route C: default config, default backend ===")
         val cResults = runSelfTestRoute("C", modelPath, profileId, prompts, backendName = null, useDefaultConfig = true)
-        routeResults += RouteResult("C", "default", "default", cResults)
+        val cBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        routeResults += RouteResult("C", "default", cBackend, cResults)
         if (cResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "C")
         }
@@ -248,7 +251,8 @@ class LocalLlmEngine @Inject constructor(
         // Run only if A/B/C did not fully pass.
         Log.i("LocalLlmSelfTest", "=== Route D: legacy route, default backend ===")
         val dResults = runSelfTestRoute("D", modelPath, profileId, prompts, backendName = null, useLegacyRoute = true)
-        routeResults += RouteResult("D", "legacy", "default", dResults)
+        val dBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        routeResults += RouteResult("D", "legacy", dBackend, dResults)
 
         return summarizeRoutes(routeResults, contextWindow, null)
     }
@@ -256,7 +260,8 @@ class LocalLlmEngine @Inject constructor(
     private data class RouteResult(
         val routeId: String,
         val pattern: String,
-        val backend: String,
+        /** Actual backend the runtime reported after the route ran (not the requested one). */
+        val actualBackend: String,
         val results: List<SelfTestResult>
     )
 
@@ -271,7 +276,9 @@ class LocalLlmEngine @Inject constructor(
         val prompt: String,
         val rawOutput: String,
         val passed: Boolean,
-        val elapsedMs: Long
+        val elapsedMs: Long,
+        /** Exception class+message when the call threw; null on success. */
+        val errorDetail: String? = null
     )
 
     /**
@@ -310,16 +317,21 @@ class LocalLlmEngine @Inject constructor(
             val elapsed = System.currentTimeMillis() - startedAt
             val passed = outcome.isSuccess && spec.check(cleanModelOutput(raw))
             val backend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+            // Capture exception class+message for honest failure reporting.
+            val errorDetail = outcome.exceptionOrNull()?.let { e ->
+                "${e::class.java.simpleName}: ${e.message?.take(80)}"
+            }
             // Grep-able single line per prompt: route, tag, backend, profile, prompt, raw output, verdict.
             Log.i(
                 tag,
                 "route=$routeId prompt=${spec.id} backend=$backend profile=$profileId " +
                     "context=${LiteRtLmBridge.contextForProfile(profileId)} " +
                     "promptLength=${spec.prompt.length} raw=\"${raw.replace("\n", " ").take(120)}\" " +
-                    "elapsedMs=$elapsed passed=$passed"
+                    "elapsedMs=$elapsed passed=$passed" +
+                    (errorDetail?.let { " error=$it" } ?: "")
             )
             outcome.exceptionOrNull()?.let { Log.e(tag, "route=$routeId prompt=${spec.id} failed", it) }
-            results += SelfTestResult(spec.id, spec.prompt, raw, passed, elapsed)
+            results += SelfTestResult(spec.id, spec.prompt, raw, passed, elapsed, errorDetail)
         }
         return results
     }
@@ -327,6 +339,11 @@ class LocalLlmEngine @Inject constructor(
     /**
      * Summarize the routes. On at least one full pass, return "Local model OK"
      * (androidTest expects this). Otherwise report failure with full matrix details.
+     *
+     * Every backend label is the ACTUAL backend the runtime reported after the
+     * route ran (via currentBackend()), not the requested one. Failing prompts
+     * show the exception class+message, not just raw output. The summary includes
+     * the runtime version for traceability.
      *
      * [passingRoute] is the route that fully passed (for short-circuit cases).
      */
@@ -336,14 +353,16 @@ class LocalLlmEngine @Inject constructor(
         passingRoute: String?
     ): String {
         val summary = StringBuilder()
+        val runtimeVersion = LiteRtLmBridge.RUNTIME_VERSION
 
         if (passingRoute != null) {
             // At least one route fully passed — healthy fast path.
             val route = routes.first { it.routeId == passingRoute }
             summary.append("Local model OK")
-            summary.append(" (route $passingRoute: ${route.pattern} on ${route.backend})")
+            summary.append(" (route $passingRoute: ${route.pattern} on ${route.actualBackend})")
             if (contextWindow > 0) summary.append(", context $contextWindow")
             summary.append(": all ${route.results.size} prompts passed")
+            summary.append(", runtime $runtimeVersion")
         } else {
             // No route fully passed — report failure with full matrix.
             summary.append("Local model FAILED")
@@ -356,14 +375,16 @@ class LocalLlmEngine @Inject constructor(
                 summary.append(" (no route fully passed)")
             }
             if (contextWindow > 0) summary.append(", context $contextWindow")
+            summary.append(", runtime $runtimeVersion")
             summary.append(". Matrix:")
             for (route in routes) {
                 val passed = route.results.count { it.passed }
-                summary.append(" ${route.routeId}=${route.pattern}/${route.backend}: $passed/${route.results.size}")
+                summary.append(" ${route.routeId}=${route.pattern}/${route.actualBackend}: $passed/${route.results.size}")
                 val failing = route.results.filter { !it.passed }
                 if (failing.isNotEmpty()) {
                     val details = failing.joinToString("; ") {
-                        "${it.id} -> \"${it.rawOutput.take(60)}\""
+                        val errorPart = it.errorDetail?.let { err -> " [$err]" } ?: ""
+                        "${it.id} -> \"${it.rawOutput.take(60)}\"$errorPart"
                     }
                     summary.append(" failing: $details")
                 }

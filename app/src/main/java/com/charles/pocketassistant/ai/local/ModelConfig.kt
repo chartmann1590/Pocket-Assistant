@@ -13,7 +13,13 @@ data class LocalModelProfile(
     val tokenHelpText: String,
     // Round-4c: context window the .litertlm artifact was exported with.
     // Fed to LiteRT-LM EngineConfig so the bridge never guesses a size.
-    val contextWindowTokens: Int
+    val contextWindowTokens: Int,
+    // Round-4i: minimum LiteRT-LM runtime version this profile is known to
+    // work with. Per model cards: Qwen3-0.6B explicitly requires LiteRT-LM
+    // 0.18.0+; Qwen2.5-1.5B is supported from 0.18.0; the Gemma-4 and
+    // Gemma-3n cards state no explicit floor (they work on anything recent).
+    // The app pins runtime 0.21.0, which clears every floor.
+    val minRuntimeVersion: String = "0.18.0"
 )
 
 object ModelConfig {
@@ -93,6 +99,23 @@ object ModelConfig {
     val defaultProfile: LocalModelProfile = profiles.first()
 
     fun profileFor(id: String?): LocalModelProfile = profiles.firstOrNull { it.id == id } ?: defaultProfile
+
+    /**
+     * Round-4i: true when the running LiteRT-LM runtime meets [profile]'s
+     * documented minimum. String comparison is safe here because the two
+     * strings are always the same shape ("MAJOR.MINOR.PATCH").
+     */
+    fun runtimeMeetsMinimum(profile: LocalModelProfile, runtimeVersion: String): Boolean {
+        val required = profile.minRuntimeVersion.split(".").map { it.toIntOrNull() ?: 0 }
+        val actual = runtimeVersion.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until 3) {
+            val a = actual.getOrElse(i) { 0 }
+            val r = required.getOrElse(i) { 0 }
+            if (a > r) return true
+            if (a < r) return false
+        }
+        return true
+    }
 
     fun hasRemoteDownload(profile: LocalModelProfile): Boolean = profile.remoteUrl.isNotBlank()
 

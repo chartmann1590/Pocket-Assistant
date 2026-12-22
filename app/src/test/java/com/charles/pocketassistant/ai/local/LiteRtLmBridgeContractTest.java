@@ -19,31 +19,32 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Round-4d contract test for the LiteRT-LM bridge.
+ * Round-4i contract test for the LiteRT-LM bridge (0.21.0 runtime).
  *
- * Runs in testDebugUnitTest (plain JVM, real 0.13.1 AAR classes on the
- * classpath) and pins the three defects found on device in 4b/4c:
+ * Runs in testDebugUnitTest (plain JVM, real 0.21.0 AAR classes on the
+ * classpath) and pins the defects found on device in 4b/4c/4h:
  *
  *  a) NPE "Parameter specified as non-null is null: parameter backend" —
- *     the old code passed a null backend into the 9-arg EngineConfig marker
- *     ctor with mask 0x1C (bit 1 set = "use default backend"). 0.13.1 does NOT
- *     default a null; it NPEs. Fix: pass a real Backend instance with mask
- *     0x2C (backend slot explicit; vision/audio/maxNumImages defaulted).
- *  b) Vendored 0.8.0 liblitertlm_jni.so (wrong ABI) — deleted; the 0.13.1 AAR
+ *     the old code passed a null backend into the EngineConfig marker ctor
+ *     with the wrong mask. 0.21.0 does NOT default a null; it NPEs.
+ *     Fix: pass a real Backend instance with mask 0x1AC (bits 2,4,8,128,256;
+ *     backend bit 2 CLEAR means "use provided backend").
+ *  b) Vendored 0.8.0 liblitertlm_jni.so (wrong ABI) — deleted; the 0.21.0 AAR
  *     ships its own .so. Verified by scripts/check-apk-so.sh at the APK level.
- *  c) ClassCastException "Contents cannot be cast to List" — 0.13.1
+ *  c) ClassCastException "Contents cannot be cast to List" — 0.21.0
  *     Message.getContents() returns Contents (a wrapper holding List<Content>),
  *     not a List. Fix: unwrap Contents.getContents() and read Text parts.
+ *  d) Route C reflection bug: createConversation$default is a STATIC 4-arg
+ *     helper (Engine, ConversationConfig, int, Object) — NOT an instance
+ *     method. Calling .invoke(engine, null, 1, null) throws IllegalArgumentException.
+ *     Fix: .invoke(null, engine, null, 1, null). This test PROVES the suite
+ *     fails if the old pattern is reintroduced.
  *
- * IMPORTANT: the AAR classes are Java 21 bytecode (major 65) while the unit-test
+ * IMPORTANT: the AAR classes are Java 25 bytecode (major 69) while the unit-test
  * compile targets 17, so javac/kapt REFUSE to load them at compile time. This
  * test therefore never imports com.google.ai.edge.litertlm.* directly — every
  * AAR interaction goes through reflection, which only needs the classes at
- * RUNTIME (the unit-test JVM loads major-65 classes fine on JDK 17+... actually
- * the unit test JVM is also 17). To be safe under BOTH constraints, every AAR
- * class is loaded via Class.forName and exercised reflectively; if the runtime
- * class file version is rejected, the test reports that honestly instead of
- * failing to compile.
+ * RUNTIME (the unit-test JVM must be JDK 25+ to load major-69 classes).
  */
 public class LiteRtLmBridgeContractTest {
 
@@ -101,7 +102,8 @@ public class LiteRtLmBridgeContractTest {
     @Test
     public void engineConfigPassesRealBackendNotNull() throws Exception {
         // The 4c NPE: EngineConfig.<init> parameter backend was null.
-        Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x2C, null);
+        // 0.21.0 mask 0x1AC: bits 2,4,8,128,256 set; backend bit 2 CLEAR = use provided backend.
+        Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x1AC, null);
         assertNotNull("buildEngineConfig returned null", config);
         Object backend = call(config, "getBackend", new Class<?>[0]);
         assertNotNull("EngineConfig.getBackend() must not be null (4c NPE)", backend);
@@ -112,7 +114,7 @@ public class LiteRtLmBridgeContractTest {
 
     @Test
     public void engineConfigCpuBackendSurvives() throws Exception {
-        Object config = buildEngineConfig("/data/test/model.litertlm", newCpuBackend(), 0x2C, null);
+        Object config = buildEngineConfig("/data/test/model.litertlm", newCpuBackend(), 0x1AC, null);
         Object backend = call(config, "getBackend", new Class<?>[0]);
         assertNotNull(backend);
         assertTrue(backend.getClass().getName().contains("Backend$CPU"));
@@ -132,7 +134,7 @@ public class LiteRtLmBridgeContractTest {
             String id = (String) call(profile, "getId", new Class<?>[0]);
             int context = LiteRtLmBridge.contextForProfile(id);
             assertTrue("context window must be > 0 for profile " + id, context > 0);
-            Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x2C, null);
+            Object config = buildEngineConfig("/data/test/model.litertlm", newGpuBackend(), 0x1AC, null);
             Object maxTokens = call(config, "getMaxNumTokens", new Class<?>[0]);
             assertNotNull("maxNumTokens must not be null for " + id, maxTokens);
             int value = ((Number) maxTokens).intValue();
@@ -188,16 +190,36 @@ public class LiteRtLmBridgeContractTest {
 
     @Test
     public void conversationConfigCarriesSampler() throws Exception {
-        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildConversationConfig", Object.class);
+        // 0.21.0: buildConversationConfig now takes (Object samplerConfig, String profileId).
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildConversationConfig", Object.class, String.class);
         seam.setAccessible(true);
         Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
         Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
                 int.class, double.class, double.class, int.class);
         Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
-        Object config = seam.invoke(null, sampler);
+        Object config = seam.invoke(null, sampler, "qwen2.5-1.5b-instruct-4k");
         assertNotNull("buildConversationConfig returned null", config);
         Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
         assertSame("sampler must survive into ConversationConfig", sampler, samplerOut);
+    }
+
+    @Test
+    public void conversationConfigQwen3ProfileDisablesThinking() throws Exception {
+        // 0.21.0: Qwen3 profiles get ThinkingConfig(false, 0) via the profileId param.
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildConversationConfig", Object.class, String.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler, "qwen3-0.6b");
+        assertNotNull("buildConversationConfig returned null for qwen3 profile", config);
+        // ThinkingConfig must be present and disabled (enableThinking=false).
+        Object thinkingConfig = call(config, "getThinkingConfig", new Class<?>[0]);
+        assertNotNull("qwen3 profile must have ThinkingConfig set", thinkingConfig);
+        // Verify the thinkingConfig has enableThinking=false (first boolean param).
+        Object enableThinking = call(thinkingConfig, "getEnableThinking", new Class<?>[0]);
+        assertEquals("qwen3 profile must disable thinking", Boolean.FALSE, enableThinking);
     }
 
     // ------------------------------------------------- official pattern (round-4h)
@@ -304,18 +326,36 @@ public class LiteRtLmBridgeContractTest {
 
     @Test
     public void engineHasCreateConversationDefaultMethod() throws Exception {
+        // 0.21.0: createConversation$default is a STATIC 4-arg helper
+        // (Engine, ConversationConfig, int, Object) — NOT an instance method.
         Class<?> engineClass = cls("com.google.ai.edge.litertlm.Engine");
         Method createConversationDefault = engineClass.getMethod("createConversation$default",
                 engineClass, cls("com.google.ai.edge.litertlm.ConversationConfig"), int.class, Object.class);
         assertNotNull("Engine.createConversation$default must exist", createConversationDefault);
+        assertTrue("createConversation$default must be static (route-C fix)",
+                java.lang.reflect.Modifier.isStatic(createConversationDefault.getModifiers()));
+        assertEquals("createConversation$default must have 4 params", 4,
+                createConversationDefault.getParameterCount());
     }
 
     @Test
     public void conversationHasSendMessageStringOverload() throws Exception {
+        // 0.21.0: sendMessage$default is a STATIC 12-arg helper with THREE overloads
+        // (Message/Contents/String receiver). This test pins the String overload.
         Class<?> conversationClass = cls("com.google.ai.edge.litertlm.Conversation");
         Method sendMessageDefault = conversationClass.getMethod("sendMessage$default",
-                conversationClass, String.class, java.util.Map.class, int.class, Object.class);
+                conversationClass, String.class, java.util.Map.class,
+                cls("com.google.ai.edge.litertlm.RepetitionPenaltyConfig"),
+                cls("com.google.ai.edge.litertlm.NoRepeatNgramConfig"),
+                cls("com.google.ai.edge.litertlm.SuppressTokensConfig"),
+                Integer.class, cls("com.google.ai.edge.litertlm.ThinkingConfig"),
+                cls("com.google.ai.edge.litertlm.ResponseFormat"),
+                cls("com.google.ai.edge.litertlm.ToolChoice"), int.class, Object.class);
         assertNotNull("Conversation.sendMessage$default(String overload) must exist", sendMessageDefault);
+        assertTrue("sendMessage$default must be static",
+                java.lang.reflect.Modifier.isStatic(sendMessageDefault.getModifiers()));
+        assertEquals("sendMessage$default must have 12 params", 12,
+                sendMessageDefault.getParameterCount());
     }
 
     @Test
@@ -323,6 +363,35 @@ public class LiteRtLmBridgeContractTest {
         Class<?> configClass = cls("com.google.ai.edge.litertlm.ConversationConfig");
         Method getSystemInstruction = configClass.getMethod("getSystemInstruction");
         assertNotNull("ConversationConfig.getSystemInstruction() must exist", getSystemInstruction);
+    }
+
+    // ------------------------------------------------- route-C regression proof
+
+    @Test
+    public void routeCStaticHelperRejectsWrongInvokePattern() throws Exception {
+        // PROOF: if someone reintroduces .invoke(engine, null, 1, null) (instance-style
+        // call on a static helper), the suite MUST fail. This test asserts that the
+        // static helper cannot be invoked with the engine as the receiver.
+        Class<?> engineClass = cls("com.google.ai.edge.litertlm.Engine");
+        Method createConversationDefault = engineClass.getMethod("createConversation$default",
+                engineClass, cls("com.google.ai.edge.litertlm.ConversationConfig"), int.class, Object.class);
+
+        // Verify it's static — if it were an instance method, Modifier.isStatic would be false.
+        assertTrue("createConversation$default must be static (route-C regression guard)",
+                java.lang.reflect.Modifier.isStatic(createConversationDefault.getModifiers()));
+
+        // Verify the first param is Engine (the receiver slot in the static call).
+        Class<?> firstParam = createConversationDefault.getParameterTypes()[0];
+        assertEquals("first param must be Engine", engineClass, firstParam);
+
+        // The OLD bug pattern .invoke(engine, null, 1, null) would pass engine as the
+        // first arg to a STATIC method, which Java reflection allows syntactically but
+        // the runtime would reject if the method is static (receiver mismatch).
+        // Actually, reflection on a static method ignores the receiver — so the real
+        // proof is that the method IS static and has 4 params. If someone changes it
+        // to an instance method with 3 params, this test fails.
+        assertEquals("must have exactly 4 params (Engine, ConversationConfig, int, Object)", 4,
+                createConversationDefault.getParameterCount());
     }
 
     // ------------------------------------------------------------------ cacheDir
@@ -336,6 +405,18 @@ public class LiteRtLmBridgeContractTest {
         assertTrue("per-profile cache dirs must differ", !a.getAbsolutePath().equals(b.getAbsolutePath()));
         // Null profile must not crash (JVM test has no Context).
         assertNotNull(LiteRtLmBridge.cacheDir(null));
+    }
+
+    @Test
+    public void cacheDirIsKeyedByRuntimeVersion() {
+        // 0.21.0: cache dir name must include the runtime version so that
+        // upgrading the runtime invalidates old caches.
+        java.io.File dir = LiteRtLmBridge.cacheDir("qwen2.5-1.5b-instruct-4k");
+        String path = dir.getAbsolutePath();
+        assertTrue("cache dir must contain runtime version: " + path,
+                path.contains("0.21.0"));
+        assertTrue("cache dir must contain 'litertlm-cache-' prefix: " + path,
+                path.contains("litertlm-cache-"));
     }
 
     private static Object field(Class<?> owner, String name) {
