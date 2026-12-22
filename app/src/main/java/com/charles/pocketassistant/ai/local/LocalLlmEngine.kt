@@ -171,17 +171,24 @@ class LocalLlmEngine @Inject constructor(
         val contextWindow = LiteRtLmBridge.contextForProfile(profileId)
         val maxPrompt = PromptFactory.maxPromptTokens(contextWindow)
         
-        // First pass: try with candidate list.
+        // Round-4l: includeCandidates ONLY when the estimated total fits the
+        // budget AND the candidate count is <= 60. Count candidates from the
+        // rendered lines ("T<n> | ..." each on its own line).
+        val candidateCount = candidates.lines().count { it.trimStart().startsWith("T") && it.contains('|') }
         val promptWithCandidates = PromptFactory.taskPlan(question, candidates, allowCreateHint, includeCandidates = true)
         val tokensWithCandidates = PromptFactory.estimateTokens(promptWithCandidates)
         
-        val useCandidates = tokensWithCandidates <= maxPrompt
+        val useCandidates = tokensWithCandidates <= maxPrompt && candidateCount <= 60
         
         val prompt = if (useCandidates) {
             promptWithCandidates
         } else {
-            // Second pass: selector-only prompt without candidate list.
-            Log.i(TAG, "Bulk plan prompt over budget with candidates (est $tokensWithCandidates tokens > $maxPrompt max), switching to selector-only mode")
+            // Selector-only prompt without candidate list.
+            if (tokensWithCandidates > maxPrompt) {
+                Log.i(TAG, "Bulk plan prompt over budget with candidates (est $tokensWithCandidates tokens > $maxPrompt max, $candidateCount candidates), switching to selector-only mode")
+            } else {
+                Log.i(TAG, "Bulk plan candidate count $candidateCount exceeds cap 60 (est $tokensWithCandidates tokens fits), switching to selector-only mode")
+            }
             PromptFactory.taskPlan(question, candidates, allowCreateHint, includeCandidates = false)
         }
         
@@ -195,7 +202,7 @@ class LocalLlmEngine @Inject constructor(
             ))
         }
         
-        Log.d(TAG, "Bulk plan prompt length=${prompt.length} chars, est $finalTokens tokens (max $maxPrompt), includeCandidates=$useCandidates")
+        Log.d(TAG, "Bulk plan prompt length=${prompt.length} chars, est $finalTokens tokens (max $maxPrompt), candidates=$candidateCount, includeCandidates=$useCandidates")
         val output = runPrompt(modelPath, prompt).getOrElse { error ->
             Log.e(TAG, "Bulk plan request failed", error)
             return Result.failure(RuntimeException(readableFailure(error)))

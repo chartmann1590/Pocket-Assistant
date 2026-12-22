@@ -15,12 +15,48 @@ import org.junit.Test
 class PromptBudgetTest {
 
     @Test
-    fun `estimateTokens uses chars divided by 3`() {
+    fun `estimateTokens uses chars divided by 3 for non-digit text`() {
         val short = "hello"
         val long = "a".repeat(300)
         
-        assertEquals(1, PromptFactory.estimateTokens(short)) // 5/3 = 1
-        assertEquals(100, PromptFactory.estimateTokens(long)) // 300/3 = 100
+        assertEquals(2, PromptFactory.estimateTokens(short)) // ceil(5/3) = 2
+        assertEquals(100, PromptFactory.estimateTokens(long)) // ceil(300/3) = 100
+    }
+
+    @Test
+    fun `estimateTokens charges digit runs at least one token per two digits`() {
+        // Round-4l honest estimator: dates tokenize badly. "2027-06-20" has
+        // digit runs 2027/06/20 = 2+1+1 = 4 tokens plus 2 "-" separators
+        // counted as non-digit runs (+1 each) = 6 tokens total.
+        assertEquals(6, PromptFactory.estimateTokens("2027-06-20"))
+        // Pure digit run of 9 digits: ceil(9/2) = 5.
+        assertEquals(5, PromptFactory.estimateTokens("123456789"))
+        // Mixed: 3 non-digit chars (ceil 1) + 4 digits (2) = 3.
+        assertEquals(3, PromptFactory.estimateTokens("ab1234"))
+        // Empty text is zero.
+        assertEquals(0, PromptFactory.estimateTokens(""))
+    }
+
+    @Test
+    fun `estimateTokens never underestimates the old chars-over-3 formula`() {
+        // The estimator must err HIGH: on every digit-heavy sample it is >=
+        // the old chars/3 formula, so no prompt is ever certified under budget
+        // by the new estimator that the old one would have rejected.
+        val samples = listOf(
+            "2027-06-20",
+            "T1 | Pay electric bill | due 2026-12-01 | recurrence none",
+            "Task laura-test-001 due 2027-01-15T09:00 annual",
+            "1".repeat(100),
+            "2027".repeat(50)
+        )
+        for (s in samples) {
+            val old = s.length / 3
+            val new = PromptFactory.estimateTokens(s)
+            assertTrue(
+                "estimator must not underestimate: \"$s\" old=$old new=$new",
+                new >= old
+            )
+        }
     }
 
     @Test

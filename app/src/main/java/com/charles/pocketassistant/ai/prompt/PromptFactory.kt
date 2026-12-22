@@ -9,10 +9,36 @@ import kotlin.math.max
 object PromptFactory {
 
     /**
-     * Estimate tokens from text length using chars/3 heuristic.
-     * Conservative overestimate for mixed text (English/Spanish + JSON).
+     * Rough token estimate for the local model context budget.
+     * Round-4l: honest estimator — a digit run costs at least 1 token per 2
+     * digits (dates/ids tokenize badly: "2027-06-20" is 4-6 tokens, not 3),
+     * non-digit text costs chars/3 rounded up. Errs HIGH so the caller never
+     * certifies an overflowing prompt. Pure function for unit tests.
      */
-    fun estimateTokens(text: String): Int = text.length / 3
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var tokens = 0
+        var i = 0
+        while (i < text.length) {
+            if (text[i].isDigit()) {
+                var run = 0
+                while (i < text.length && text[i].isDigit()) {
+                    run++
+                    i++
+                }
+                // No better than 1 token per 2 digits, rounded up.
+                tokens += (run + 1) / 2
+            } else {
+                var run = 0
+                while (i < text.length && !text[i].isDigit()) {
+                    run++
+                    i++
+                }
+                tokens += (run + 2) / 3
+            }
+        }
+        return tokens
+    }
 
     /**
      * Compute max prompt tokens given a context window.
@@ -319,7 +345,8 @@ ${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candi
 """ else """- Use selectors to target task groups (status, text keywords, date windows, recurrence). The app resolves selectors to real tasks.
 - Do not use indices (T1..Tn) — they are not available in this request.
 - Never invent task ids (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
-"""}
+"""}- Selector values: the ONLY allowed selectors are "open", "done", "overdue", "today", "this_week", "no_date", an exact date "YYYY-MM-DD", or a date window "YYYY-MM-DD..YYYY-MM-DD". Any other selector value is rejected.
+- The "selector" field is NEVER an index token (T1, T2, ...); index tokens go ONLY in the "indices" list of a target.
 - Dates: always absolute ISO-8601 local (2026-12-20T09:00), never "tomorrow".
 - Reschedule: use "dueAt" to move to an exact time, or "shiftDays"/"shiftWeeks" (negative = earlier) to shift keeping the time of day.
 - Edit: "title" renames, "notes"+"notesMode":"append" adds to existing notes, "notesMode":"replace" overwrites them.
