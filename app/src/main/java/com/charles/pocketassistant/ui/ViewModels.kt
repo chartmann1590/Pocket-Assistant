@@ -705,10 +705,12 @@ class AssistantViewModel @Inject constructor(
                 "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
                 "|edit[s]?|chang(?:e|es|ed)|updat(?:e|es|ed)|list[sed]?|show(?:s|ing|n)?" +
                 "|add(?:s|ed)?|creat(?:e|es|ed)|cancel[l]?|archiv(?:e|es|ed)|snooz(?:e|es|ed)" +
+                "|reopen(?:s|ed)?|uncomplet(?:e|es|ed)|unmark|untick" +
                 "|tick|completa[r]?|marc[aá]?[ar]?|borr[aá]?[ar]?|elimin[aá]?[ar]?" +
                 "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
                 "|mostr[aá]?[ar]?|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)" +
                 "|termina[r]?|cancela[r]?|archiva[r]?|aplaza[r]?|tacha[r]?|posterga[r]?" +
+                "|reabre?r?|reabiert[oa]?s?|desmarc[aá]?[ar]?|desmarca[r]?" +
                 "|quitar|quita|poner|pon|corre[r]?|lista[r]?)\\b",
             RegexOption.IGNORE_CASE
         )
@@ -835,7 +837,15 @@ class AssistantViewModel @Inject constructor(
             resolvedOps: List<BulkTaskExecutor.ResolvedOp>
         ): String {
             val sb = StringBuilder()
-            sb.append(reply.ifBlank { summary.ifBlank { "Here is what I would change:" } })
+            // Round-4m defect 3: the resolved summary leads the card — the model's
+            // reply is only kept as a secondary line when it contains no digits
+            // (a model reply with a count can disagree with the resolved count,
+            // as seen on device: "Marking 2 R4Zebra tasks done." vs 3 resolved).
+            val resolvedLine = summary.ifBlank { "Here is what I would change:" }
+            sb.append(resolvedLine)
+            if (reply.isNotBlank() && !reply.contains(Regex("\\d")) && reply.trim() != resolvedLine) {
+                sb.append('\n').append(reply.trim())
+            }
             val cap = 12
             if (resolvedOps.isNotEmpty()) {
                 sb.append('\n')
@@ -853,6 +863,104 @@ class AssistantViewModel @Inject constructor(
             }
             return sb.toString().trimEnd()
         }
+
+        /**
+         * Q&A guard (round-4m defect 2): a mutation-shaped request that falls
+         * through to the Q&A path must never be allowed to claim the change
+         * happened. Returns an extra rule to append to the Q&A prompt when the
+         * user text names a mutation verb but is not phrased as a pure question.
+         * The rule tells the model to say nothing was changed instead of
+         * hallucinating success. Pure function so unit tests can assert it.
+         */
+        fun qaMutationGuardSuffix(userText: String): String? {
+            val mutationPattern = Regex(
+                """(?i)\b(mark(?:ing|ed)?|complete[ds]?|delete[ds]?|done|finish(?:ed)?|reopen(?:ed)?|uncomplet(?:e|es|ed)|unmark)\b""",
+            )
+            val questionPattern = Regex("""(?i)\b(how|what|why|when|where|who|which)\b""")
+            if (!mutationPattern.containsMatchIn(userText)) return null
+            if (questionPattern.containsMatchIn(userText)) return null
+            return "\n\nSAFETY RULE: This message looks like a task-change request, but no " +
+                "change was applied. Do NOT claim you marked, completed, deleted, or " +
+                "reopened anything. Say plainly that nothing was changed and the user " +
+                "should rephrase the request so the assistant can apply it."
+        }
+
+        /**
+         * Round-4m defect 2: post-check for Q&A replies to mutation-shaped
+         * requests. The Q&A path has no ability to change tasks, so a reply
+         * claiming a change happened is a hallucination. Returns the reply
+         * unchanged when the request is not mutation-shaped or the reply does
+         * not claim success; otherwise replaces it with an honest message.
+         * Pure function so unit tests can assert it.
+         */
+        fun qaMutationGuardResult(userText: String, reply: String): String {
+            if (qaMutationGuardSuffix(userText) == null) return reply
+            val claimsSuccess = Regex(
+                """(?i)\b(i(?:'ve| have)?\s+(?:marked|completed|deleted|reopened|finished|unmarked)|done|completed|marked|deleted|reopened|finished|unmarked)\b""",
+            ).containsMatchIn(reply)
+            val claimsNoChange = Regex("""(?i)(nothing\s+(?:was|were)\s+changed|not\s+chang|did\s*n't\s+change|cannot\s+change|can't\s+change|nothing\s+has\s+been|no\s+change\s+was)""")
+                .containsMatchIn(reply)
+            if (!claimsSuccess || claimsNoChange) return reply
+            return "No change was applied — this request did not go through the task-change " +
+                "path, so nothing was marked, completed, deleted, or reopened. Please rephrase " +
+                "it (for example \"reopen all R4Zebra tasks\") and I will try again."
+        }
+
+        // Round-4m defect 1: action persistence helpers live in the companion so
+        // the id round-trip (persist -> reload -> Undo lookup) is unit-testable
+        // without constructing a ViewModel. The instance methods delegate here.
+        private val actionJson = Json { ignoreUnknownKeys = true }
+
+        internal fun serializeActions(actions: List<AssistantActionUi>): String =
+            actionJson.encodeToString(
+                ListSerializer(StoredAssistantAction.serializer()),
+                actions.map {
+                    StoredAssistantAction(
+                        // Round-4m defect 1: persist the stable action id so the
+                        // reloaded action keeps the id Undo lookups were keyed on.
+                        id = it.id,
+                        type = it.type,
+                        title = it.title,
+                        details = it.details,
+                        scheduledForIso = it.scheduledForIso,
+                        confirmationLabel = it.confirmationLabel,
+                        fallbackNote = it.fallbackNote,
+                        status = it.status.name,
+                        feedback = it.feedback
+                    )
+                }
+            )
+
+        internal fun deserializeActions(actionsJson: String): List<AssistantActionUi> =
+            runCatching {
+                actionJson.decodeFromString(
+                    ListSerializer(StoredAssistantAction.serializer()),
+                    actionsJson.ifBlank { "[]" }
+                )
+            }.getOrDefault(emptyList()).map { stored ->
+                val status = runCatching { AssistantActionStatus.valueOf(stored.status.ifBlank { "PROPOSED" }) }
+                    .getOrDefault(AssistantActionStatus.PROPOSED)
+                val scheduledMillis = AssistantDateTimeParser.parseToEpochMillis(stored.scheduledForIso)
+                AssistantActionUi(
+                    // Round-4m defect 1: restore the stable action id when it was
+                    // persisted. Undo lookups key off this id, so a reloaded action
+                    // must keep the id it had when the snapshot was taken. Blank
+                    // (legacy rows or a dropped id) gets a fresh UUID.
+                    id = stored.id.ifBlank { java.util.UUID.randomUUID().toString() },
+                    type = stored.type,
+                    title = stored.title,
+                    details = stored.details,
+                    scheduledForIso = stored.scheduledForIso,
+                    scheduledForMillis = scheduledMillis,
+                    scheduledForLabel = AssistantDateTimeParser.formatForDisplay(scheduledMillis),
+                    confirmationLabel = stored.confirmationLabel.ifBlank {
+                        if (stored.type == "create_reminder") "Add reminder" else "Add task"
+                    },
+                    fallbackNote = stored.fallbackNote,
+                    status = status,
+                    feedback = stored.feedback
+                )
+            }
     }
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -1011,6 +1119,9 @@ class AssistantViewModel @Inject constructor(
             // so even the 0.6B local model has the right data to work with.
             // The direct answer fallback ONLY fires when the LLM genuinely fails.
             Log.d("AssistantVM", "LLM responded (${response.reply.length} chars): ${response.reply.take(100)}")
+            // Round-4m defect 2: never let a Q&A reply claim a task change
+            // happened when the request fell through to Q&A.
+            response = qaMutationGuardResult(question, response)
             val llmProducedAnswer = !isLowQualityResponse(response) && !isGenericApology(response.reply)
             if (!llmProducedAnswer) {
                 Log.d("AssistantVM", "LLM response insufficient, augmenting with structured data fallback")
@@ -1243,6 +1354,13 @@ class AssistantViewModel @Inject constructor(
      * list requests whose model plan is unparseable, without letting mutation
      * requests fall back to a list answer.
      */
+    /**
+     * Q&A guard (round-4m defect 2): a mutation-shaped request that falls
+     * through to the Q&A path must never be allowed to claim the change
+     * happened. Logic lives in the companion so unit tests can assert it.
+     */
+    private fun qaMutationGuardSuffix(userText: String): String? = Companion.qaMutationGuardSuffix(userText)
+
     internal fun isListShapedBulkRequest(question: String): Boolean {
         val lower = question.lowercase()
         val hasListVerb = Regex("\\b(list|show|display|enumerate|what are|what's)\\b").containsMatchIn(lower)
@@ -1250,11 +1368,12 @@ class AssistantViewModel @Inject constructor(
         val hasGroup = Companion.BULK_GROUP_PATTERN.containsMatchIn(lower)
         if (!hasGroup) return false
         val mutationVerbs = Regex(
-            "\\b(complete[sd]?|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
+            "\\b(complete[sd]?|reopen[s]?|uncomplet(?:e|es|ed)|unmark|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
                 "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
                 "|edit[s]?|chang(?:e|es|ed)|updat(?:e|es|ed)|add(?:s|ed)?|creat(?:e|es|ed)" +
                 "|cancel[l]?|archiv(?:e|es|ed)|snooz(?:e|es|ed)|tick" +
                 "|completa[r]?|marc[aá]?[ar]?|borr[aá]?[ar]?|elimin[aá]?[ar]?" +
+                "|reabr(?:e|ir|[ie][rt][oa]?s?)?|desmarc[aá]?[ar]?" +
                 "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
                 "|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)|termina[r]?|cancela[r]?|archiva[r]?" +
                 "|aplaza[r]?|tacha[r]?|posterga[r]?|quitar|quita|poner|pon|corre[r]?)\\b"
@@ -1314,6 +1433,9 @@ class AssistantViewModel @Inject constructor(
             plan
         )
         val action = AssistantActionUi(
+            // Round-4m defect 1: give the action its stable id up front so the
+            // persisted row and the in-memory copy share the same id.
+            id = "bulk-$now",
             type = "bulk_preview",
             title = summary.ifBlank { "Bulk task update" },
             details = plan.reply.ifBlank { summary },
@@ -1334,7 +1456,7 @@ class AssistantViewModel @Inject constructor(
             role = "assistant",
             text = cardText,
             createdAt = now,
-            actionsJson = serializeActions(listOf(action.copy(id = "bulk-$now")))
+            actionsJson = serializeActions(listOf(action))
         )
         _state.value = _state.value.copy(
             running = false,
@@ -1403,6 +1525,19 @@ class AssistantViewModel @Inject constructor(
                 .getOrElse { localResult }
         }
         return localResult
+    }
+
+    /**
+     * Round-4m defect 2: post-check for Q&A replies to mutation-shaped
+     * requests. The Q&A path has no ability to change tasks, so any reply that
+     * claims a change happened is a hallucination. When the guard fires, the
+     * reply is replaced with an honest "nothing was changed" message.
+     */
+    private fun qaMutationGuardResult(userText: String, result: AssistantChatResult): AssistantChatResult {
+        val guarded = Companion.qaMutationGuardResult(userText, result.reply)
+        if (guarded == result.reply) return result
+        Log.w("AssistantVM", "Q&A hallucinated success on mutation-shaped request; replacing with honest reply")
+        return result.copy(reply = guarded, actions = emptyList())
     }
 
     private suspend fun tryOllamaWithLocalFallback(
@@ -1972,30 +2107,9 @@ class AssistantViewModel @Inject constructor(
         messages.filterNot { it.id == "assistant-intro" }
 
     private fun mapPersistedMessage(message: ChatMessageEntity): AssistantMessage {
-        val actions = runCatching {
-            assistantJson.decodeFromString(
-                ListSerializer(StoredAssistantAction.serializer()),
-                message.actionsJson.ifBlank { "[]" }
-            )
-        }.getOrDefault(emptyList()).map { stored ->
-            val status = runCatching { AssistantActionStatus.valueOf(stored.status.ifBlank { "PROPOSED" }) }
-                .getOrDefault(AssistantActionStatus.PROPOSED)
-            val scheduledMillis = AssistantDateTimeParser.parseToEpochMillis(stored.scheduledForIso)
-            AssistantActionUi(
-                type = stored.type,
-                title = stored.title,
-                details = stored.details,
-                scheduledForIso = stored.scheduledForIso,
-                scheduledForMillis = scheduledMillis,
-                scheduledForLabel = AssistantDateTimeParser.formatForDisplay(scheduledMillis),
-                confirmationLabel = stored.confirmationLabel.ifBlank {
-                    if (stored.type == "create_reminder") "Add reminder" else "Add task"
-                },
-                fallbackNote = stored.fallbackNote,
-                status = status,
-                feedback = stored.feedback
-            )
-        }
+        // Round-4m defect 1: decoding + id restore moved to the companion so the
+        // round-trip is unit-testable (see deserializeActions).
+        val actions = deserializeActions(message.actionsJson)
         val references = runCatching {
             assistantJson.decodeFromString(
                 ListSerializer(AssistantItemReference.serializer()),
@@ -2014,22 +2128,8 @@ class AssistantViewModel @Inject constructor(
         )
     }
 
-    private fun serializeActions(actions: List<AssistantActionUi>): String =
-        assistantJson.encodeToString(
-            ListSerializer(StoredAssistantAction.serializer()),
-            actions.map {
-                StoredAssistantAction(
-                    type = it.type,
-                    title = it.title,
-                    details = it.details,
-                    scheduledForIso = it.scheduledForIso,
-                    confirmationLabel = it.confirmationLabel,
-                    fallbackNote = it.fallbackNote,
-                    status = it.status.name,
-                    feedback = it.feedback
-                )
-            }
-        )
+    // Round-4m defect 1: serializeActions moved to the companion object so the
+    // id round-trip is unit-testable; call sites resolve to the companion.
 
     private fun serializeReferences(references: List<AssistantReferenceUi>): String =
         assistantJson.encodeToString(

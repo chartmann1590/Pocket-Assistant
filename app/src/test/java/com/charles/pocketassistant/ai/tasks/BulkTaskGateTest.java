@@ -60,6 +60,27 @@ public class BulkTaskGateTest {
     }
 
     // ------------------------------------------------------------------
+    // Round-4m defect 2: reopen/uncomplete phrasing must pass the gate
+    // ------------------------------------------------------------------
+
+    @Test
+    public void matchesReopenBulkCommands() throws Exception {
+        assertTrue("reopen all R4Zebra tasks",
+                isBulk("reopen all R4Zebra tasks"));
+        assertTrue("mark all R4Zebra tasks as not done",
+                isBulk("mark all R4Zebra tasks as not done"));
+        // The gate requires a group cue (quantifier+noun or bare plural), so
+        // singular single-task phrasing stays out of the bulk path by design
+        // (same rule as "create a task for tomorrow" in missesSingleTaskCommand).
+        assertTrue("uncomplete all R4RingTest tasks",
+                isBulk("uncomplete all R4RingTest tasks"));
+        assertTrue("reabre todas las tareas de R4Zebra",
+                isBulk("reabre todas las tareas de R4Zebra"));
+        assertTrue("desmarca todas las tareas completadas",
+                isBulk("desmarca todas las tareas completadas"));
+    }
+
+    // ------------------------------------------------------------------
     // Must NOT match (single-task / question / help / chat)
     // ------------------------------------------------------------------
 
@@ -69,6 +90,10 @@ public class BulkTaskGateTest {
                 isBulk("create a task for tomorrow"));
         assertFalse("add a note to my list",
                 isBulk("add a note to my list"));
+        // Round-4m: singular reopen phrasing has no group cue, so it stays out
+        // of the bulk path (consistent with the single-task rule above).
+        assertFalse("uncomplete the R4RingTest task",
+                isBulk("uncomplete the R4RingTest task"));
     }
 
     @Test

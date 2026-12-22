@@ -21,6 +21,7 @@ import java.util.UUID
  *
  * All mutations go through the SAME repository paths the UI uses:
  *  - complete  -> TaskRepository.setDone (recurring advance + anchor heal + snooze clear)
+ *  - reopen    -> direct row update (isDone=false, completedAt=null; anchor untouched)
  *  - delete    -> TaskDao.deleteById (undo restores the full row via upsert)
  *  - reschedule-> TaskDao.updateRecurringDueAt (dueAt + dueAtLocal only; anchor untouched)
  *  - edit      -> TaskDao.updateTitleDetails (+ updateRecurrence when recurrence changes)
@@ -128,6 +129,20 @@ class BulkTaskApplier(
                         val task = byId[id] ?: continue
                         restoreRows += TaskSnapshot.fromEntity(task)
                         mutations += buildCompleteMutation(task, nowMillis)
+                    }
+                }
+                "reopen" -> {
+                    for (id in op.targetIds) {
+                        val task = byId[id] ?: continue
+                        restoreRows += TaskSnapshot.fromEntity(task)
+                        // Round-4m defect 2: reopen flips isDone back to false,
+                        // clears completedAt, and leaves the recurrence anchor
+                        // untouched (the next occurrence is whatever it was).
+                        mutations += task.copy(
+                            isDone = false,
+                            completedAt = null,
+                            updatedAt = nowMillis
+                        )
                     }
                 }
                 "delete" -> {

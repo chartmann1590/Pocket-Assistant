@@ -177,6 +177,7 @@ object BulkTaskExecutor {
         nowMillis: Long
     ): List<String> = when (verb) {
         "complete" -> targets.map { "Complete: ${it.title}" }
+        "reopen" -> targets.map { "Reopen: ${it.title}" }
         "delete" -> targets.map { "Delete: ${it.title}" }
         "reschedule" -> targets.map { t ->
             val before = t.dueAtLocal ?: "no date"
@@ -216,6 +217,7 @@ object BulkTaskExecutor {
     private fun summaryFor(verb: String, count: Int, op: BulkOp): String = when (verb) {
         "create" -> "Create ${if (op.title.isNotBlank()) 1 else 0} task(s)"
         "complete" -> "Complete $count task(s)"
+        "reopen" -> "Reopen $count task(s)"
         "delete" -> "Delete $count task(s)"
         "reschedule" -> "Reschedule $count task(s)"
         "edit" -> "Edit $count task(s)"

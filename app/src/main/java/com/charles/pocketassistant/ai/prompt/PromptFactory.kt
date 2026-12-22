@@ -295,7 +295,7 @@ Reply as JSON: {"reply":"your answer","actions":[],"references":[]}
   "reply": "short one-line summary of what you propose",
   "ops": [
     {
-      "verb": "create | complete | reschedule | edit | delete | list",
+      "verb": "create | complete | reopen | reschedule | edit | delete | list",
       "title": "new task title (create only)",
       "notes": "notes text (create: initial notes; edit: see notesMode)",
       "notesMode": "replace | append (edit only)",
@@ -351,6 +351,7 @@ ${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candi
 - Reschedule: use "dueAt" to move to an exact time, or "shiftDays"/"shiftWeeks" (negative = earlier) to shift keeping the time of day.
 - Edit: "title" renames, "notes"+"notesMode":"append" adds to existing notes, "notesMode":"replace" overwrites them.
 - Delete is only for tasks the user clearly wants gone. When unsure, prefer edit or ask in "reply".
+- Reopen: use verb "reopen" for requests like "reopen", "uncomplete", "mark as not done", "un-mark". Reopen targets DONE tasks — always use selector "done" (plus optional "text") so the model never tries to reopen open tasks. Reopening is previewed and undoable like every other op.
 ${createHint.trim()}
 Schema:
 ${TASK_PLAN_SCHEMA.trim()}
@@ -383,6 +384,11 @@ User: "delete the old gym tasks" / "borra las tareas viejas del gimnasio"
 Candidates: T1 Gym membership renewal (due 2025-01-10), T2 Cancel gym trial (overdue, due 2026-11-01)
 Output: {"reply":"I will delete both gym tasks. Confirm to proceed.","ops":[{"verb":"delete","targets":[{"indices":["T1","T2"]}]}]}
 """ else ""}
+User: "reopen all R4Zebra tasks" / "reabre todas las tareas R4Zebra"
+${if (includeCandidates) """Candidates: T1 R4Zebra smoke test (done), T2 R4Zebra undo check (done)
+Output: {"reply":"Reopening 2 R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Reopening R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
+"""}
 $candidateSection
 User request: $question
 Return JSON only, no markdown.

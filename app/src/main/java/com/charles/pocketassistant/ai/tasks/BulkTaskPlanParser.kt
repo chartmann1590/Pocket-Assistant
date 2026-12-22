@@ -22,7 +22,7 @@ object BulkTaskPlanParser {
         coerceInputValues = true
     }
 
-    private val VALID_VERBS = setOf("create", "complete", "reschedule", "edit", "delete", "list")
+    private val VALID_VERBS = setOf("create", "complete", "reopen", "reschedule", "edit", "delete", "list")
     private val VALID_NOTES_MODES = setOf("replace", "append")
     private val VALID_RECURRENCES = setOf("annual", "none")
     private val VALID_SELECTORS = setOf("open", "done", "overdue", "today", "this_week", "no_date")
@@ -121,7 +121,7 @@ object BulkTaskPlanParser {
                         )
                     }
                 }
-                "complete", "delete" -> {
+                "complete", "reopen", "delete" -> {
                     if (op.targets.isEmpty()) {
                         return PlanResult.Invalid(
                             "Operation ${i + 1} ($verb) has no targets. Nothing was changed."
