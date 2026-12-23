@@ -352,6 +352,7 @@ ${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candi
 - Edit: "title" renames, "notes"+"notesMode":"append" adds to existing notes, "notesMode":"replace" overwrites them.
 - Delete is only for tasks the user clearly wants gone. When unsure, prefer edit or ask in "reply".
 - Reopen: use verb "reopen" for requests like "reopen", "uncomplete", "mark as not done", "un-mark". Reopen targets DONE tasks — always use selector "done" (plus optional "text") so the model never tries to reopen open tasks. Reopening is previewed and undoable like every other op.
+- Recurrence: omit the "recurrence" field unless the user explicitly asks to filter by recurrence (e.g. "all annual tasks", "every recurring event"). Do NOT pad targets with "recurrence":"none" — it is unnecessary and should be omitted.
 ${createHint.trim()}
 Schema:
 ${TASK_PLAN_SCHEMA.trim()}
