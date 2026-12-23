@@ -341,8 +341,10 @@ You help the user manage their tasks — in bulk when asked. Nothing executes un
 Rules:
 ${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candidate list. Use their T-numbers in "indices" when the user points at specific tasks.
 - If the user describes a group ("all overdue bills", "everything about the dentist"), use a selector instead of indices.
+- When the user says "all X tasks" (e.g. "mark all R4Zebra tasks done"), use a single target with "text" only — NOT indices. The app will expand to all matching candidates automatically.
 - Never invent task ids or tasks not in the candidate list (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
 """ else """- Use selectors to target task groups (status, text keywords, date windows, recurrence). The app resolves selectors to real tasks.
+- When the user says "all X tasks", use a single target with "text" only (no indices). The app will expand to all matching candidates.
 - Do not use indices (T1..Tn) — they are not available in this request.
 - Never invent task ids (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
 """}- Selector values: the ONLY allowed selectors are "open", "done", "overdue", "today", "this_week", "no_date", an exact date "YYYY-MM-DD", or a date window "YYYY-MM-DD..YYYY-MM-DD". Any other selector value is rejected.
@@ -389,6 +391,11 @@ User: "reopen all R4Zebra tasks" / "reabre todas las tareas R4Zebra"
 ${if (includeCandidates) """Candidates: T1 R4Zebra smoke test (done), T2 R4Zebra undo check (done)
 Output: {"reply":"Reopening 2 R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
 """ else """Output: {"reply":"Reopening R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
+"""}
+User: "mark all R4Zebra tasks done" / "marca todas las tareas R4Zebra como hechas"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marking 3 R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Marking R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
 """}
 $candidateSection
 User request: $question
