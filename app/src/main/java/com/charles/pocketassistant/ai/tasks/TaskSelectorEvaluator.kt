@@ -35,22 +35,40 @@ object TaskSelectorEvaluator {
         defaultZone: String
     ): List<TaskEntity> {
         var result = tasks
-        // Status filter (defect 5): "open"/"done" selectors. Mutations default to
-        // open unless the user explicitly asks for done.
-        selector.selector.trim().lowercase().takeIf { it.isNotBlank() }?.let { due ->
-            when (due) {
-                "open" -> result = result.filter { !it.isDone }
-                "done" -> result = result.filter { it.isDone }
-                else -> result = result.filter { matchesDueWindow(it, due, defaultZone, nowMillis) }
-            }
-        }
-        selector.text.takeIf { it.isNotBlank() }?.let { needle ->
-            val n = normalize(needle)
+        // Round-4n: when text is present, it wins and selector is ignored for matching.
+        // Otherwise, selector can be a keyword (open/done/overdue/today/this_week/no_date),
+        // a date, or a title fragment (treated as text target).
+        val selRaw = selector.selector.trim().lowercase()
+        val textRaw = selector.text.trim()
+        
+        if (textRaw.isNotBlank()) {
+            // Text field is present: it wins, selector fragment is ignored.
+            val n = normalize(textRaw)
             result = result.filter {
                 normalize(it.title).contains(n) ||
                     (it.details?.let { d -> normalize(d).contains(n) } ?: false)
             }
+        } else if (selRaw.isNotBlank()) {
+            // No text: interpret selector as keyword, date, or title fragment.
+            when {
+                selRaw == "open" -> result = result.filter { !it.isDone }
+                selRaw == "done" -> result = result.filter { it.isDone }
+                selRaw in setOf("overdue", "today", "this_week", "no_date") ||
+                    selRaw.contains("..") || selRaw.length == 10 -> {
+                    // date or date-window selector
+                    result = result.filter { matchesDueWindow(it, selRaw, defaultZone, nowMillis) }
+                }
+                else -> {
+                    // Title fragment: treat as text target (case+accent-insensitive substring).
+                    val n = normalize(selRaw)
+                    result = result.filter {
+                        normalize(it.title).contains(n) ||
+                            (it.details?.let { d -> normalize(d).contains(n) } ?: false)
+                    }
+                }
+            }
         }
+        
         selector.recurrence.trim().lowercase().takeIf { it.isNotBlank() }?.let { rec ->
             result = result.filter {
                 when (rec) {

@@ -241,12 +241,12 @@ object BulkTaskPlanParser {
                 if (parts.size > 2 || parts.any { parseDateOrNull(it.trim()) == null }) {
                     return "selector \"$target.selector\" is not a valid date or date window."
                 }
-            } else {
-                // Round-4l: never interpolate the Selector data-class into a
-                // user-facing message (it leaked a Kotlin toString). Name only
-                // the offending value, in plain language.
-                return "I couldn't work out which tasks \"${target.selector.take(20)}\" refers to — please name them more specifically."
             }
+            // Round-4n: when the selector is not a keyword and not a date, and text is blank,
+            // treat it as a title fragment (text target). The executor resolves it with the
+            // same case+accent-insensitive substring match as an explicit text field.
+            // If text is present, the text wins and the fragment is ignored (precedence rule).
+            // No error here: a fragment that matches nothing fails honestly at resolution time.
         }
         val rec = target.recurrence.trim().lowercase()
         if (rec.isNotBlank() && rec !in setOf("annual", "any", "none")) {
