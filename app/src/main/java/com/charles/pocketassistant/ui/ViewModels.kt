@@ -1438,7 +1438,9 @@ class AssistantViewModel @Inject constructor(
             id = "bulk-$now",
             type = "bulk_preview",
             title = summary.ifBlank { "Bulk task update" },
-            details = plan.reply.ifBlank { summary },
+            // Round-4s: remove model reply from card details. The card should show
+            // the executor's summary, not the model's conversational reply.
+            details = summary.ifBlank { "Bulk task update" },
             scheduledForIso = "",
             scheduledForMillis = null,
             scheduledForLabel = "",
