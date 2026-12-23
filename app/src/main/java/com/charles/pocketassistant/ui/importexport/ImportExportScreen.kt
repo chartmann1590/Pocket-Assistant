@@ -38,9 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.documentfile.provider.DocumentFile
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.data.port.ImportFormatException
 import com.charles.pocketassistant.data.port.ImportResult
 import com.charles.pocketassistant.data.port.TaskCsvFormat
@@ -79,9 +81,9 @@ fun ImportExportScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray())
                     }
-                    statusMessage = "Exported ${tasks.size} tasks to JSON"
+                    statusMessage = context.getString(R.string.impexp_exported_json, tasks.size)
                 } catch (e: Exception) {
-                    statusMessage = "Export failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_export_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -102,9 +104,9 @@ fun ImportExportScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(ics.toByteArray())
                     }
-                    statusMessage = "Exported ${tasks.size} tasks to ICS"
+                    statusMessage = context.getString(R.string.impexp_exported_ics, tasks.size)
                 } catch (e: Exception) {
-                    statusMessage = "Export failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_export_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -125,9 +127,9 @@ fun ImportExportScreen(
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(csv.toByteArray())
                     }
-                    statusMessage = "Exported ${tasks.size} tasks to CSV"
+                    statusMessage = context.getString(R.string.impexp_exported_csv, tasks.size)
                 } catch (e: Exception) {
-                    statusMessage = "Export failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_export_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -144,15 +146,15 @@ fun ImportExportScreen(
                 isLoading = true
                 try {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw ImportFormatException("Could not read file")
+                        ?: throw ImportFormatException(context.getString(R.string.impexp_could_not_read_file))
                     val tasks = TaskJsonFormat.parse(text)
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
                     viewModel.scheduleRemindersForImported(result.committed)
-                    statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
+                    statusMessage = context.getString(R.string.impexp_imported_tasks, result.imported, result.duplicatesReplaced)
                 } catch (e: ImportFormatException) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } catch (e: Exception) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -169,15 +171,15 @@ fun ImportExportScreen(
                 isLoading = true
                 try {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw ImportFormatException("Could not read file")
+                        ?: throw ImportFormatException(context.getString(R.string.impexp_could_not_read_file))
                     val tasks = TaskIcsFormat.parse(text, java.time.ZoneId.systemDefault())
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
                     viewModel.scheduleRemindersForImported(result.committed)
-                    statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
+                    statusMessage = context.getString(R.string.impexp_imported_tasks, result.imported, result.duplicatesReplaced)
                 } catch (e: ImportFormatException) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } catch (e: Exception) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -194,15 +196,15 @@ fun ImportExportScreen(
                 isLoading = true
                 try {
                     val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw ImportFormatException("Could not read file")
+                        ?: throw ImportFormatException(context.getString(R.string.impexp_could_not_read_file))
                     val tasks = TaskCsvFormat.parse(text)
                     val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
                     viewModel.scheduleRemindersForImported(result.committed)
-                    statusMessage = "Imported ${result.imported} tasks (${result.duplicatesReplaced} replaced)"
+                    statusMessage = context.getString(R.string.impexp_imported_tasks, result.imported, result.duplicatesReplaced)
                 } catch (e: ImportFormatException) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } catch (e: Exception) {
-                    statusMessage = "Import failed: ${e.message}"
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
                 } finally {
                     isLoading = false
                 }
@@ -213,10 +215,10 @@ fun ImportExportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Import / Export", fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.impexp_title), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.impexp_cd_back))
                     }
                 }
             )
@@ -231,7 +233,7 @@ fun ImportExportScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Text(
-                "Manage your tasks in external formats",
+                stringResource(R.string.impexp_subtitle),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -254,35 +256,35 @@ fun ImportExportScreen(
 
             // Export section
             Text(
-                "Export",
+                stringResource(R.string.impexp_export_header),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                "Save all tasks to a file you can share or backup.",
+                stringResource(R.string.impexp_export_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             FormatButton(
-                title = "JSON (lossless)",
-                subtitle = "All fields preserved, exact timestamps",
+                title = stringResource(R.string.impexp_export_json_title),
+                subtitle = stringResource(R.string.impexp_export_json_subtitle),
                 icon = Icons.Outlined.FileDownload,
                 enabled = !isLoading,
                 onClick = { jsonExportLauncher.launch("tasks-${System.currentTimeMillis()}.json") }
             )
 
             FormatButton(
-                title = "ICS (calendar)",
-                subtitle = "Notes, timezone, completion, recurrence",
+                title = stringResource(R.string.impexp_export_ics_title),
+                subtitle = stringResource(R.string.impexp_export_ics_subtitle),
                 icon = Icons.Outlined.FileDownload,
                 enabled = !isLoading,
                 onClick = { icsExportLauncher.launch("tasks-${System.currentTimeMillis()}.ics") }
             )
 
             FormatButton(
-                title = "CSV (spreadsheet)",
-                subtitle = "All 13 fields, RFC 4180 compliant",
+                title = stringResource(R.string.impexp_export_csv_title),
+                subtitle = stringResource(R.string.impexp_export_csv_subtitle),
                 icon = Icons.Outlined.FileDownload,
                 enabled = !isLoading,
                 onClick = { csvExportLauncher.launch("tasks-${System.currentTimeMillis()}.csv") }
@@ -292,35 +294,35 @@ fun ImportExportScreen(
 
             // Import section
             Text(
-                "Import",
+                stringResource(R.string.impexp_import_header),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                "Load tasks from a file. Duplicate IDs are replaced (last write wins).",
+                stringResource(R.string.impexp_import_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             FormatButton(
-                title = "JSON",
-                subtitle = "Restore from lossless backup",
+                title = stringResource(R.string.impexp_import_json_title),
+                subtitle = stringResource(R.string.impexp_import_json_subtitle),
                 icon = Icons.Outlined.FileUpload,
                 enabled = !isLoading,
                 onClick = { jsonImportLauncher.launch(arrayOf("application/json", "text/json", "*/*")) }
             )
 
             FormatButton(
-                title = "ICS",
-                subtitle = "Import from calendar apps",
+                title = stringResource(R.string.impexp_import_ics_title),
+                subtitle = stringResource(R.string.impexp_import_ics_subtitle),
                 icon = Icons.Outlined.FileUpload,
                 enabled = !isLoading,
                 onClick = { icsImportLauncher.launch(arrayOf("text/calendar", "*/*")) }
             )
 
             FormatButton(
-                title = "CSV",
-                subtitle = "Import from spreadsheet",
+                title = stringResource(R.string.impexp_import_csv_title),
+                subtitle = stringResource(R.string.impexp_import_csv_subtitle),
                 icon = Icons.Outlined.FileUpload,
                 enabled = !isLoading,
                 onClick = { csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }
@@ -339,14 +341,12 @@ fun ImportExportScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "Format notes",
+                        stringResource(R.string.impexp_format_notes_header),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "• JSON is lossless: all fields preserved including anchors, policies, and local time.\n" +
-                            "• ICS carries notes (DESCRIPTION), timezone (DUE;TZID), completion (COMPLETED), and recurrence. Recurrence is written both as a standard RRULE (readable by other calendar apps) and as X-POCKET-RECURRENCE (read by Pocket). On import, RRULE is used when X-POCKET-RECURRENCE is absent; only single-step rules (FREQ=DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL=1) are supported — other shapes are rejected with an error, never silently downgraded.\n" +
-                            "• CSV now carries all 13 fields (id, itemId, title, details, dueAtLocal, timeZone, recurrence, recurrenceAnchor, isDone, createdAt, feb29Policy, updatedAt, completedAt) with RFC 4180 quoting.",
+                        stringResource(R.string.impexp_format_notes_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

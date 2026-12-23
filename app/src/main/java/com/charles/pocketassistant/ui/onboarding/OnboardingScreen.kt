@@ -71,7 +71,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Setup", fontWeight = FontWeight.Bold) }
+                title = { Text(stringResource(R.string.onboarding_title), fontWeight = FontWeight.Bold) }
             )
         }
     ) { p ->
@@ -119,12 +119,12 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                             )
                         }
                         Text(
-                            "Welcome to Pocket Assistant",
+                            stringResource(R.string.onboarding_welcome, stringResource(R.string.app_name)),
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Your local-first AI organizer. OCR and task extraction run on-device by default. Choose how AI should work before entering the app.",
+                            stringResource(R.string.onboarding_subtitle),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                         )
@@ -142,25 +142,25 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
             )
 
             // AI mode selection
-            Text("Choose your AI path", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.onboarding_choose_path), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
             ModeCard(
-                title = "Local only",
-                description = "Best privacy. Download an on-device model to keep all processing offline.",
+                title = stringResource(R.string.onboarding_mode_local_title),
+                description = stringResource(R.string.onboarding_mode_local_desc),
                 icon = Icons.Outlined.PhoneAndroid,
                 selected = state.selectedMode == OnboardingModeSelection.LOCAL,
                 onClick = vm::selectLocalOnlyPersist
             )
             ModeCard(
-                title = "Connect Ollama",
-                description = "Use your own Ollama server. Skip local model setup on this device.",
+                title = stringResource(R.string.onboarding_mode_ollama_title),
+                description = stringResource(R.string.onboarding_mode_ollama_desc),
                 icon = Icons.Outlined.Cloud,
                 selected = state.selectedMode == OnboardingModeSelection.OLLAMA,
                 onClick = vm::selectOllamaOnly
             )
             ModeCard(
-                title = "Use both",
-                description = "Local AI for lighter tasks, Ollama for complex analysis. Best flexibility.",
+                title = stringResource(R.string.onboarding_mode_both_title),
+                description = stringResource(R.string.onboarding_mode_both_desc),
                 icon = Icons.Outlined.SyncAlt,
                 selected = state.selectedMode == OnboardingModeSelection.BOTH,
                 onClick = vm::selectBoth
@@ -193,13 +193,13 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                                 ) {
                                     Icon(Icons.Outlined.Download, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
                                 }
-                                Text("Local AI Setup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.onboarding_local_setup_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             }
                             StatusPill(
                                 text = when {
-                                    state.localModelInstalled -> "Ready"
-                                    state.downloadInProgress -> "Downloading"
-                                    else -> "Setup needed"
+                                    state.localModelInstalled -> stringResource(R.string.onboarding_status_ready)
+                                    state.downloadInProgress -> stringResource(R.string.onboarding_status_downloading)
+                                    else -> stringResource(R.string.onboarding_status_setup_needed)
                                 },
                                 containerColor = when {
                                     state.localModelInstalled -> MaterialTheme.colorScheme.tertiaryContainer
@@ -209,7 +209,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                             )
                         }
 
-                        Text("Choose model", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.onboarding_choose_model), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         state.availableModels.forEach { profile ->
                             LocalModelOptionCard(
                                 profile = profile,
@@ -219,19 +219,19 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                         }
 
                         Text(
-                            "Keep at least ${selectedProfile.requiredFreeSpaceMb} MB free. Wi-Fi recommended.",
+                            stringResource(R.string.onboarding_free_space_hint, selectedProfile.requiredFreeSpaceMb),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         if (state.modelRequiresToken) {
                             SimpleInput(
-                                label = "Hugging Face access token",
+                                label = stringResource(R.string.onboarding_hf_token_label),
                                 value = state.modelDownloadAuthToken,
                                 onValue = vm::updateModelDownloadAuthToken,
                                 modifier = Modifier.fillMaxWidth(),
                                 isSecret = true,
-                                supportingText = "Required for gated models. Accept the license on Hugging Face first."
+                                supportingText = stringResource(R.string.onboarding_hf_token_hint)
                             )
                             TokenHelpCard(
                                 profile = selectedProfile,
@@ -249,7 +249,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Outlined.Shield, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.tertiary)
-                                Text("No token needed for this model.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.onboarding_no_token_needed), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
 
@@ -261,7 +261,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(4.dp))
                                 )
-                                Text("${state.downloadProgress}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.onboarding_progress_percent, state.downloadProgress), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                         if (state.downloadStatusMessage.isNotBlank()) {
@@ -278,8 +278,8 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 when {
-                                    state.downloadInProgress -> "Downloading..."
-                                    state.localModelInstalled -> "Reinstall model"
+                                    state.downloadInProgress -> stringResource(R.string.onboarding_downloading)
+                                    state.localModelInstalled -> stringResource(R.string.onboarding_reinstall_model)
                                     else -> ModelConfig.installActionLabel(selectedProfile)
                                 }
                             )
@@ -310,16 +310,16 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                             ) {
                                 Icon(Icons.Outlined.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                             }
-                            Text("Ollama Server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.onboarding_ollama_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         }
-                        Text("Point the app at a reachable Ollama server.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.onboarding_ollama_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                        SimpleInput("Ollama base URL", state.ollamaBaseUrl, vm::updateBaseUrl, Modifier.fillMaxWidth())
+                        SimpleInput(stringResource(R.string.onboarding_ollama_base_url), state.ollamaBaseUrl, vm::updateBaseUrl, Modifier.fillMaxWidth())
                         SimpleInput(
-                            "API token (optional)", state.ollamaApiToken, vm::updateOllamaApiToken,
+                            stringResource(R.string.onboarding_api_token), state.ollamaApiToken, vm::updateOllamaApiToken,
                             modifier = Modifier.fillMaxWidth(),
                             isSecret = true,
-                            supportingText = "Only if your server requires Authorization."
+                            supportingText = stringResource(R.string.onboarding_api_token_hint)
                         )
                         if (state.ollamaModelsLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)))
@@ -329,7 +329,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                             enabled = state.ollamaBaseUrl.isNotBlank() && !state.ollamaModelsLoading,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
-                        ) { Text(if (state.ollamaModelsLoading) "Loading models..." else "Refresh models") }
+                        ) { Text(if (state.ollamaModelsLoading) stringResource(R.string.onboarding_loading_models) else stringResource(R.string.onboarding_refresh_models)) }
 
                         state.ollamaRemoteModels.forEach { name ->
                             Card(
@@ -345,14 +345,14 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                                 Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                     if (name == state.ollamaModelName) {
-                                        Text("Selected", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                        Text(stringResource(R.string.onboarding_selected), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                             }
                         }
 
                         Button(onClick = vm::testOllama, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                            Text("Test connection")
+                            Text(stringResource(R.string.onboarding_test_connection))
                         }
                         if (state.ollamaTestMessage.isNotBlank()) {
                             Text(state.ollamaTestMessage, style = MaterialTheme.typography.bodySmall)
@@ -370,7 +370,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Set up local AI later", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.onboarding_setup_later), style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
@@ -413,11 +413,11 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                         ) {
                             Icon(Icons.Outlined.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         }
-                        Text("Demo Content", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.onboarding_demo_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
-                    Text("Add sample items (bill, message, appointment) to explore the app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.onboarding_demo_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilledTonalButton(onClick = vm::addDemoData, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                        Text("Add demo items")
+                        Text(stringResource(R.string.onboarding_add_demo))
                     }
                     if (state.dataToolsMessage.isNotBlank()) {
                         Text(state.dataToolsMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -437,11 +437,11 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
                     .height(52.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text("Finish setup", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.onboarding_finish), style = MaterialTheme.typography.titleMedium)
             }
 
             Text(
-                "You can adjust all settings later.",
+                stringResource(R.string.onboarding_finish_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -455,7 +455,7 @@ fun OnboardingScreen(nav: NavHostController, vm: OnboardingViewModel = hiltViewM
 
 @Composable
 private fun StepIndicator(currentStep: Int) {
-    val steps = listOf("Choose path", "Configure", "Ready")
+    val steps = listOf(stringResource(R.string.onboarding_step_1), stringResource(R.string.onboarding_step_2), stringResource(R.string.onboarding_step_3))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -582,17 +582,17 @@ private fun TokenHelpCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("How to get a token", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text("1. Open the ${profile.displayName} page and accept its license.", style = MaterialTheme.typography.bodySmall)
-            Text("2. Create a Hugging Face token with the Read role.", style = MaterialTheme.typography.bodySmall)
-            Text("3. For fine-grained tokens, enable gated repo access.", style = MaterialTheme.typography.bodySmall)
-            Text("4. Paste the token above, then start download.", style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.onboarding_token_help_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.onboarding_token_help_1, profile.displayName), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.onboarding_token_help_2), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.onboarding_token_help_3), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.onboarding_token_help_4), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onOpenModelPage, shape = RoundedCornerShape(10.dp)) {
-                    Text("Model page", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.onboarding_model_page), style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(onClick = onOpenTokenPage, shape = RoundedCornerShape(10.dp)) {
-                    Text("Token page", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.onboarding_token_page), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -631,7 +631,7 @@ private fun LocalModelOptionCard(
                 Text(profile.shortDescription, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (selected) {
-                Text("Selected", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.onboarding_selected), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
         }
     }

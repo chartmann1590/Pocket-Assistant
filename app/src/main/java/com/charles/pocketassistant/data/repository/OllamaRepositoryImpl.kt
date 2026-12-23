@@ -1,6 +1,9 @@
 package com.charles.pocketassistant.data.repository
 
+import android.content.Context
 import android.util.Log
+import com.charles.pocketassistant.R
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.charles.pocketassistant.ai.parser.AiJsonParser
 import com.charles.pocketassistant.ai.prompt.PromptFactory
 import com.charles.pocketassistant.data.datastore.SettingsStore
@@ -17,6 +20,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.ResponseBody
 
 class OllamaRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val settingsStore: SettingsStore,
     private val parser: AiJsonParser,
     private val apiFactory: OllamaServiceFactory
@@ -75,7 +79,7 @@ class OllamaRepositoryImpl @Inject constructor(
     }
 
     suspend fun answerQuestion(question: String, context: String): Result<String> = runCatching {
-        answerQuestionStructured(question, context, allowActions = false).getOrThrow().reply.ifBlank { "Ollama returned an empty response." }
+        answerQuestionStructured(question, context, allowActions = false).getOrThrow().reply.ifBlank { this@OllamaRepositoryImpl.context.getString(R.string.ollama_empty_response) }
     }
 
     suspend fun answerQuestionStructured(question: String, context: String, allowActions: Boolean): Result<AssistantChatResult> = runCatching {

@@ -50,10 +50,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.ui.HandwritingViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,10 +72,10 @@ fun HandwritingScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Handwriting", fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.handwriting_title), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.handwriting_cd_back))
                     }
                 }
             )
@@ -88,7 +90,7 @@ fun HandwritingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "Write with your finger or stylus",
+                stringResource(R.string.handwriting_hint),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -175,7 +177,7 @@ fun HandwritingScreen(
 
                     if (strokes.isEmpty() && currentStroke.isEmpty()) {
                         Text(
-                            "Draw here",
+                            stringResource(R.string.handwriting_draw_here),
                             modifier = Modifier.align(Alignment.Center),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
@@ -200,7 +202,7 @@ fun HandwritingScreen(
                 ) {
                     Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("Clear")
+                    Text(stringResource(R.string.handwriting_clear))
                 }
                 Button(
                     onClick = { vm.recognize() },
@@ -218,7 +220,7 @@ fun HandwritingScreen(
                         Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.size(6.dp))
-                    Text("Recognize")
+                    Text(stringResource(R.string.handwriting_recognize))
                 }
             }
 
@@ -236,7 +238,7 @@ fun HandwritingScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            "Recognized text",
+                            stringResource(R.string.handwriting_recognized_text_header),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -251,7 +253,7 @@ fun HandwritingScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text("Import this text")
+                            Text(stringResource(R.string.handwriting_import_this_text))
                         }
                     }
                 }

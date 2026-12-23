@@ -53,11 +53,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.data.db.entity.TaskEntity
 import com.charles.pocketassistant.data.recurrence.Feb29Policy
 import com.charles.pocketassistant.data.recurrence.PickerMappedTaskFields
@@ -106,13 +108,13 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     var selectedMinute by remember { mutableStateOf(0) }
     var showFeb29PolicyDialog by remember { mutableStateOf(false) }
     var pendingTaskSnapshot by remember { mutableStateOf<PendingTaskSnapshot?>(null) }
-    val tabs = listOf("Today", "Upcoming", "Done")
+    val tabs = listOf(stringResource(R.string.tasks_tab_today), stringResource(R.string.tasks_tab_upcoming), stringResource(R.string.tasks_tab_done))
     val repeatLabels = mapOf(
-        Recurrence.NONE to "Once",
-        Recurrence.DAILY to "Daily",
-        Recurrence.WEEKLY to "Weekly",
-        Recurrence.MONTHLY to "Monthly",
-        Recurrence.ANNUAL to "Annually"
+        Recurrence.NONE to stringResource(R.string.tasks_repeat_once),
+        Recurrence.DAILY to stringResource(R.string.tasks_repeat_daily),
+        Recurrence.WEEKLY to stringResource(R.string.tasks_repeat_weekly),
+        Recurrence.MONTHLY to stringResource(R.string.tasks_repeat_monthly),
+        Recurrence.ANNUAL to stringResource(R.string.tasks_repeat_annually)
     )
 
     // Helper function to create task from snapshot with policy
@@ -161,7 +163,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Tasks", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.tasks_title), fontWeight = FontWeight.Bold)
                         // Round-3c defect F: count shows the tab's OWN list;
                         // no `ifEmpty { open }` fallback that mislabels open
                         // tasks as "today tasks" when today is empty.
@@ -171,7 +173,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             else -> done.size
                         }
                         Text(
-                            "$count ${tabs[tab].lowercase()} tasks",
+                            stringResource(R.string.tasks_tab_count, count, tabs[tab].lowercase()),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -181,7 +183,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     IconButton(onClick = { nav.navigate("import_export") }) {
                         Icon(
                             Icons.Outlined.FileDownload,
-                            contentDescription = "Import / Export",
+                            contentDescription = stringResource(R.string.tasks_cd_import_export),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -232,7 +234,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SimpleInput(
-                        "Add a new task...",
+                        stringResource(R.string.tasks_add_hint),
                         newTask,
                         { newTask = it },
                         Modifier.weight(1f)
@@ -241,7 +243,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         IconButton(onClick = { showRepeatMenu = true }) {
                             Icon(
                                 Icons.Default.Repeat,
-                                contentDescription = "Repeat: ${repeatLabels[repeat]}",
+                                contentDescription = stringResource(R.string.tasks_cd_repeat, repeatLabels[repeat].orEmpty()),
                                 tint = if (repeat == Recurrence.NONE)
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 else MaterialTheme.colorScheme.primary
@@ -269,7 +271,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             // identical buttons next to each other read as a
                             // duplicate action.
                             Icons.Outlined.Event,
-                            contentDescription = "Pick date",
+                            contentDescription = stringResource(R.string.tasks_cd_pick_date),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -325,7 +327,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     ) {
                         Icon(
                             Icons.Default.Add,
-                            contentDescription = "Add task",
+                            contentDescription = stringResource(R.string.tasks_cd_add_task),
                             tint = if (newTask.isNotBlank()) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                         )
@@ -342,7 +344,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     val selectedDateTime = "${dateFormatter.format(java.util.Date.from(selectedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()))} at ${timeFormatter.format(java.util.Date.from(selectedDate.atTime(selectedHour, selectedMinute).atZone(java.time.ZoneId.systemDefault()).toInstant()))}"
                     
                     Text(
-                        "Due: $selectedDateTime",
+                        stringResource(R.string.tasks_due_label, selectedDateTime),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -395,10 +397,10 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         showDatePicker = false
                         showTimePicker = true
                     }
-                ) { Text("OK") }
+                ) { Text(stringResource(R.string.tasks_dialog_ok)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                androidx.compose.material3.TextButton(onClick = { showDatePicker = false }) { Text(stringResource(R.string.tasks_dialog_cancel)) }
             }
         ) {
             DatePicker(state = datePickerState)
@@ -421,10 +423,10 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         selectedMinute = timePickerState.minute
                         showTimePicker = false
                     }
-                ) { Text("OK") }
+                ) { Text(stringResource(R.string.tasks_dialog_ok)) }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+                androidx.compose.material3.TextButton(onClick = { showTimePicker = false }) { Text(stringResource(R.string.tasks_dialog_cancel)) }
             }
         ) {
             TimePicker(state = timePickerState)
@@ -444,7 +446,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         // Use default policy FEB_28
                         createTaskFromSnapshot(Feb29Policy.FEB_28)
                     }
-                ) { Text("OK") }
+                ) { Text(stringResource(R.string.tasks_dialog_ok)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(
@@ -452,7 +454,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         // Cancel does NOT lose typed data - snapshot is preserved
                         showFeb29PolicyDialog = false
                     }
-                ) { Text("Cancel") }
+                ) { Text(stringResource(R.string.tasks_dialog_cancel)) }
             }
         ) {
             Column(
@@ -460,7 +462,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    "This task is set for February 29. How should we handle non-leap years?",
+                    stringResource(R.string.tasks_feb29_prompt),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Feb29Policy.entries.forEach { policy ->
@@ -471,9 +473,9 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     ) {
                         Text(
                             when (policy) {
-                                Feb29Policy.FEB_28 -> "Use February 28"
-                                Feb29Policy.MAR_1 -> "Use March 1"
-                                Feb29Policy.SKIP -> "Skip the year"
+                                Feb29Policy.FEB_28 -> stringResource(R.string.tasks_feb29_use_feb28)
+                                Feb29Policy.MAR_1 -> stringResource(R.string.tasks_feb29_use_mar1)
+                                Feb29Policy.SKIP -> stringResource(R.string.tasks_feb29_skip_year)
                             }
                         )
                     }
@@ -507,7 +509,7 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
             ) {
                 Icon(
                     if (task.isDone) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (task.isDone) "Mark undone" else "Mark done",
+                    contentDescription = if (task.isDone) stringResource(R.string.tasks_cd_mark_undone) else stringResource(R.string.tasks_cd_mark_done),
                     tint = if (task.isDone) ext.success else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.size(22.dp)
                 )
@@ -548,7 +550,7 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
                         SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
                     }
                     Text(
-                        "Due ${dueFmt.format(dueDate)}",
+                        stringResource(R.string.tasks_due_short, dueFmt.format(dueDate)),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (!task.isDone && task.dueAt < System.currentTimeMillis())
                             MaterialTheme.colorScheme.error
@@ -557,14 +559,14 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
                 }
                 if (task.recurrence != "NONE") {
                     val recLabel = when (Recurrence.fromName(task.recurrence)) {
-                        Recurrence.DAILY -> "Daily"
-                        Recurrence.WEEKLY -> "Weekly"
-                        Recurrence.MONTHLY -> "Monthly"
-                        Recurrence.ANNUAL -> "Annually"
+                        Recurrence.DAILY -> stringResource(R.string.tasks_repeat_daily)
+                        Recurrence.WEEKLY -> stringResource(R.string.tasks_repeat_weekly)
+                        Recurrence.MONTHLY -> stringResource(R.string.tasks_repeat_monthly)
+                        Recurrence.ANNUAL -> stringResource(R.string.tasks_repeat_annually)
                         else -> task.recurrence
                     }
                     Text(
-                        "Repeats: $recLabel",
+                        stringResource(R.string.tasks_repeats_label, recLabel),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -604,19 +606,19 @@ private fun TaskEmptyState(tab: String) {
             // so the old "No tasks for today" copy would misdescribe a
             // genuinely empty list.
             when (tab) {
-                "Today" -> "No tasks due today"
-                "Upcoming" -> "No upcoming tasks"
-                "Done" -> "No completed tasks"
-                else -> "No tasks"
+                stringResource(R.string.tasks_tab_today) -> stringResource(R.string.tasks_empty_today_title)
+                stringResource(R.string.tasks_tab_upcoming) -> stringResource(R.string.tasks_empty_upcoming_title)
+                stringResource(R.string.tasks_tab_done) -> stringResource(R.string.tasks_empty_done_title)
+                else -> stringResource(R.string.tasks_empty_title)
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
         Text(
             when (tab) {
-                "Today" -> "Nothing due today. Overdue tasks appear here."
-                "Done" -> "Completed tasks will appear here."
-                else -> "Add tasks manually or let AI extract them from your imports."
+                stringResource(R.string.tasks_tab_today) -> stringResource(R.string.tasks_empty_today_subtitle)
+                stringResource(R.string.tasks_tab_done) -> stringResource(R.string.tasks_empty_done_subtitle)
+                else -> stringResource(R.string.tasks_empty_subtitle)
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -2,6 +2,7 @@ package com.charles.pocketassistant.ai.local
 
 import android.util.Log
 import com.charles.pocketassistant.data.datastore.SettingsStore
+import com.charles.pocketassistant.R
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -33,6 +34,7 @@ data class LocalModelDownloadState(
 
 @Singleton
 class LocalModelDownloadManager @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     private val okHttpClient: OkHttpClient,
     private val localModelManager: LocalModelManager,
     private val settingsStore: SettingsStore
@@ -62,7 +64,7 @@ class LocalModelDownloadManager @Inject constructor(
                     current.localModelDownloadMessage.contains("downloaded successfully", ignoreCase = true) ->
                         current.localModelDownloadMessage
                     current.localModelDownloadMessage.isNotBlank() ->
-                        "Download paused. Tap Download to resume."
+                        appContext.getString(R.string.download_paused_resume)
                     else -> ""
                 }
                 localModelManager.markDownloadState(inProgress = false, message = message)
@@ -93,7 +95,7 @@ class LocalModelDownloadManager @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                val errorMsg = e.message ?: "Model download failed."
+                val errorMsg = e.message ?: appContext.getString(R.string.download_failed_generic)
                 if (attempt < MAX_RETRIES && isRetryable(errorMsg)) {
                     attempt++
                     val delaySec = attempt * 3L
@@ -101,7 +103,7 @@ class LocalModelDownloadManager @Inject constructor(
                     publishState(
                         inProgress = true,
                         progress = _state.value.progress,
-                        message = "Connection lost. Retrying in ${delaySec}s... (attempt ${attempt + 1}/${MAX_RETRIES + 1})",
+                        message = appContext.getString(R.string.download_connection_lost_retry, delaySec, attempt + 1, MAX_RETRIES + 1),
                         downloadedBytes = _state.value.downloadedBytes,
                         totalBytes = _state.value.totalBytes
                     )
@@ -119,11 +121,11 @@ class LocalModelDownloadManager @Inject constructor(
         val settings = settingsStore.settings.first()
         val profile = ModelConfig.profileFor(settings.selectedLocalModelId)
         if (!localModelManager.hasEnoughStorage(profile)) {
-            throw IOException("Not enough free space to download ${profile.displayName}.")
+            throw IOException(appContext.getString(R.string.download_not_enough_space, profile.displayName))
         }
         val token = settings.modelDownloadAuthToken.trim()
         if (profile.requiresAuthToken && token.isBlank()) {
-            throw IOException("Enter a Hugging Face access token that can download ${profile.displayName} before starting.")
+            throw IOException(appContext.getString(R.string.download_token_required_start, profile.displayName))
         }
 
         val output = localModelManager.modelFile()
@@ -140,14 +142,14 @@ class LocalModelDownloadManager @Inject constructor(
                 progress = if (_state.value.totalBytes > 0) {
                     ((existingBytes * 100) / _state.value.totalBytes).toInt().coerceIn(0, 99)
                 } else 0,
-                message = "Resuming ${profile.displayName} download... ${existingBytes / MB} MB already saved",
+                message = appContext.getString(R.string.download_resuming, profile.displayName, existingBytes / MB),
                 downloadedBytes = existingBytes
             )
         } else {
             publishState(
                 inProgress = true,
                 progress = 0,
-                message = "Connecting to Hugging Face for ${profile.displayName}..."
+                message = appContext.getString(R.string.download_connecting, profile.displayName)
             )
         }
 
@@ -172,7 +174,7 @@ class LocalModelDownloadManager @Inject constructor(
                     .replace(Regex("\\s+"), " ")
                     .take(180)
                 val message = buildString {
-                    append("Download failed with HTTP ${response.code}.")
+                    append(appContext.getString(R.string.download_failed_http, response.code))
                     if (details.isNotBlank()) {
                         append(" ")
                         append(details)
@@ -181,7 +183,7 @@ class LocalModelDownloadManager @Inject constructor(
                 throw IOException(message)
             }
 
-            val body = response.body ?: throw IOException("Empty model download response.")
+            val body = response.body ?: throw IOException(appContext.getString(R.string.download_empty_response))
             val appending = existingBytes > 0L && response.code == HttpURLConnection.HTTP_PARTIAL
             if (existingBytes > 0L && !appending && response.code == HttpURLConnection.HTTP_OK) {
                 temp.delete()
@@ -207,7 +209,7 @@ class LocalModelDownloadManager @Inject constructor(
         }
 
         if (!localModelManager.validateModelFile(temp)) {
-            throw IOException("Installed model file is invalid.")
+            throw IOException(appContext.getString(R.string.download_invalid_file))
         }
         finalizeInstall(temp, output, profile)
     }
@@ -216,7 +218,7 @@ class LocalModelDownloadManager @Inject constructor(
         publishState(
             inProgress = true,
             progress = 99,
-            message = "Finalizing ${profile.displayName}..."
+            message = appContext.getString(R.string.download_finalizing, profile.displayName)
         )
         if (output.exists()) output.delete()
         if (!temp.renameTo(output)) {
@@ -227,7 +229,7 @@ class LocalModelDownloadManager @Inject constructor(
         publishState(
             inProgress = false,
             progress = 100,
-            message = "${profile.displayName} downloaded successfully.",
+            message = appContext.getString(R.string.download_success, profile.displayName),
             downloadedBytes = output.length(),
             totalBytes = output.length()
         )
@@ -250,9 +252,9 @@ class LocalModelDownloadManager @Inject constructor(
         lastReportedProgress = progress
         lastProgressUpdateAt = now
         val message = if (totalMb > 0L) {
-            "Downloading ${profile.displayName}... ${downloadedMb} MB / ${totalMb} MB"
+            appContext.getString(R.string.download_progress_mb_total, profile.displayName, downloadedMb, totalMb)
         } else {
-            "Downloading ${profile.displayName}... ${downloadedMb} MB"
+            appContext.getString(R.string.download_progress_mb, profile.displayName, downloadedMb)
         }
         publishState(
             inProgress = true,
@@ -305,13 +307,13 @@ class LocalModelDownloadManager @Inject constructor(
         return when {
             message.equals("timeout", ignoreCase = true) ||
                 message.contains("timed out", ignoreCase = true) ->
-                "The model download timed out. Check the connection and try again, preferably on stable Wi-Fi."
+                appContext.getString(R.string.download_error_timeout)
             message.contains("HTTP ${HttpURLConnection.HTTP_UNAUTHORIZED}") ->
-                "Hugging Face rejected the token. Use a valid user access token."
+                appContext.getString(R.string.download_error_token_rejected)
             message.contains("public gated repositories", ignoreCase = true) ->
-                "Token lacks gated-model access. Use a Hugging Face Read token, or for a fine-grained token enable access to public gated repos."
+                appContext.getString(R.string.download_error_gated_access_simple)
             message.contains("HTTP ${HttpURLConnection.HTTP_FORBIDDEN}") ->
-                "Access to the selected model was denied. Make sure the account has access and the token can read that repository."
+                appContext.getString(R.string.download_error_access_denied)
             else -> message
         }
     }

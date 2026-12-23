@@ -74,11 +74,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.ai.local.ModelConfig
 import com.charles.pocketassistant.ai.prompt.PromptFactory
 import com.charles.pocketassistant.ui.SettingsViewModel
@@ -104,7 +106,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
         ActivityResultContracts.RequestPermission()
     ) { vm.onPermissionScreenReturned() }
     val selectedProfile = state.availableModels.firstOrNull { it.id == state.selectedLocalModelId } ?: ModelConfig.defaultProfile
-    val modes = listOf("Local", "Ollama", "Auto")
+    val modes = listOf(stringResource(R.string.settings_mode_local), stringResource(R.string.settings_mode_ollama), stringResource(R.string.settings_mode_auto))
     val selectedModeIndex = when (state.aiMode) {
         "LOCAL" -> 0
         "OLLAMA" -> 1
@@ -113,7 +115,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Settings", fontWeight = FontWeight.Bold) })
+            TopAppBar(title = { Text(stringResource(R.string.settings_title), fontWeight = FontWeight.Bold) })
         }
     ) { padding ->
         Column(
@@ -126,7 +128,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // AI Mode
-            SettingsSection(icon = Icons.Outlined.Tune, title = "AI Mode", iconTint = MaterialTheme.colorScheme.primary) {
+            SettingsSection(icon = Icons.Outlined.Tune, title = stringResource(R.string.settings_section_ai_mode), iconTint = MaterialTheme.colorScheme.primary) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     modes.forEachIndexed { index, label ->
                         SegmentedButton(
@@ -146,9 +148,9 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 }
                 Text(
                     when (selectedModeIndex) {
-                        0 -> "All processing happens on-device."
-                        1 -> "All processing sent to your Ollama server."
-                        else -> "Uses local for light tasks, Ollama for complex ones."
+                        0 -> stringResource(R.string.settings_mode_local_desc)
+                        1 -> stringResource(R.string.settings_mode_ollama_desc)
+                        else -> stringResource(R.string.settings_mode_auto_desc)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -156,7 +158,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             }
 
             // Local Model
-            SettingsSection(icon = Icons.Outlined.Psychology, title = "Local Model", iconTint = MaterialTheme.colorScheme.tertiary) {
+            SettingsSection(icon = Icons.Outlined.Psychology, title = stringResource(R.string.settings_section_local_model), iconTint = MaterialTheme.colorScheme.tertiary) {
                 state.availableModels.forEach { profile ->
                     val isSelected = state.selectedLocalModelId == profile.id
                     Card(
@@ -184,7 +186,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                                 )
                             }
                             if (isSelected) {
-                                Text("Selected", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.settings_selected), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -195,12 +197,12 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Status: ${if (state.localModelInstalled) "Installed" else "Not installed"}", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.settings_status_label, stringResource(if (state.localModelInstalled) R.string.settings_installed else R.string.settings_not_installed)), style = MaterialTheme.typography.bodySmall)
                         if (state.localModelVersion.isNotBlank()) {
-                            Text("Version: ${state.localModelVersion}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.settings_version_label, state.localModelVersion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Text("${state.localModelStorageMb} MB used", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_storage_used, state.localModelStorageMb), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 if (state.localModelDownloadInProgress || state.localModelDownloadProgress > 0) {
@@ -211,7 +213,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(4.dp))
                         )
-                        Text("${state.localModelDownloadProgress}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(R.string.settings_progress_percent, state.localModelDownloadProgress), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 if (state.localModelDownloadMessage.isNotBlank()) {
@@ -229,7 +231,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     ) {
                         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (state.localModelDownloadInProgress) "Downloading..." else "Download")
+                        Text(if (state.localModelDownloadInProgress) stringResource(R.string.settings_downloading) else stringResource(R.string.settings_download))
                     }
                     OutlinedButton(
                         onClick = vm::deleteModel,
@@ -238,24 +240,24 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     ) {
                         Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Delete")
+                        Text(stringResource(R.string.settings_delete))
                     }
                 }
 
                 SimpleInput(
-                    label = "Hugging Face token",
+                    label = stringResource(R.string.settings_hf_token_label),
                     value = state.modelDownloadAuthToken,
                     onValue = vm::updateModelDownloadAuthToken,
                     modifier = Modifier.fillMaxWidth(),
                     isSecret = true,
-                    supportingText = if (selectedProfile.requiresAuthToken) "Required for ${selectedProfile.displayName}" else "Optional"
+                    supportingText = if (selectedProfile.requiresAuthToken) stringResource(R.string.settings_hf_token_required, selectedProfile.displayName) else stringResource(R.string.settings_optional)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { uriHandler.openUri(selectedProfile.repoUrl) }, shape = RoundedCornerShape(10.dp)) {
-                        Text("Model page", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.settings_model_page), style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(onClick = { uriHandler.openUri("https://huggingface.co/settings/tokens") }, shape = RoundedCornerShape(10.dp)) {
-                        Text("Token settings", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.settings_token_settings), style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 FilledTonalButton(
@@ -266,7 +268,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 ) {
                     Icon(Icons.Outlined.Science, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (state.localModelSelfTestRunning) "Testing..." else "Self-test local model")
+                    Text(if (state.localModelSelfTestRunning) stringResource(R.string.settings_testing) else stringResource(R.string.settings_self_test))
                 }
                 if (state.localModelSelfTestMessage.isNotBlank()) {
                     Text(state.localModelSelfTestMessage, style = MaterialTheme.typography.bodySmall)
@@ -274,7 +276,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             }
 
             // Ollama
-            SettingsSection(icon = Icons.Outlined.Cloud, title = "Ollama Server", iconTint = MaterialTheme.colorScheme.secondary) {
+            SettingsSection(icon = Icons.Outlined.Cloud, title = stringResource(R.string.settings_section_ollama), iconTint = MaterialTheme.colorScheme.secondary) {
                 if (state.ollamaModelName.isNotBlank()) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -290,16 +292,16 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         ) {
                             Icon(Icons.Outlined.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(20.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Active model", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.settings_active_model), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(state.ollamaModelName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
 
-                SimpleInput("Base URL", state.ollamaBaseUrl, vm::updateBaseUrl, Modifier.fillMaxWidth())
+                SimpleInput(stringResource(R.string.settings_base_url), state.ollamaBaseUrl, vm::updateBaseUrl, Modifier.fillMaxWidth())
                 SimpleInput(
-                    "API token (optional)",
+                    stringResource(R.string.settings_api_token),
                     state.ollamaApiToken,
                     vm::updateOllamaApiToken,
                     modifier = Modifier.fillMaxWidth(),
@@ -313,10 +315,10 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     enabled = state.ollamaBaseUrl.isNotBlank() && !state.ollamaModelsLoading,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
-                ) { Text(if (state.ollamaModelsLoading) "Loading models..." else "Refresh models") }
+                ) { Text(if (state.ollamaModelsLoading) stringResource(R.string.settings_loading_models) else stringResource(R.string.settings_refresh_models)) }
 
                 if (state.ollamaRemoteModels.isEmpty() && state.ollamaBaseUrl.isNotBlank() && !state.ollamaModelsLoading) {
-                    Text("No models found. Ensure the server has pulled models.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.settings_no_models), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 state.ollamaRemoteModels.forEach { name ->
                     Card(
@@ -331,7 +333,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             if (name == state.ollamaModelName) {
-                                Text("Selected", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.settings_selected), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -341,11 +343,11 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Allow self-signed certs", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_self_signed), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.allowSelfSignedCertificates, onCheckedChange = vm::toggleSelfSigned)
                 }
                 Button(onClick = vm::testOllama, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                    Text("Test connection")
+                    Text(stringResource(R.string.settings_test_connection))
                 }
                 if (testMessage.isNotBlank()) {
                     Text(testMessage, style = MaterialTheme.typography.bodySmall)
@@ -353,13 +355,13 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             }
 
             // Debug
-            SettingsSection(icon = Icons.Outlined.Code, title = "Debug", iconTint = MaterialTheme.colorScheme.onSurfaceVariant) {
+            SettingsSection(icon = Icons.Outlined.Code, title = stringResource(R.string.settings_section_debug), iconTint = MaterialTheme.colorScheme.onSurfaceVariant) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Show extractor prompt", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_show_prompt), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.showPromptDebug, onCheckedChange = vm::togglePromptDebug)
                 }
                 if (state.showPromptDebug) {
@@ -376,11 +378,11 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             }
 
             // Data
-            SettingsSection(icon = Icons.Outlined.Storage, title = "Local Data", iconTint = MaterialTheme.colorScheme.error) {
-                Text("Use demo content for walkthroughs, or clear the database when you want a clean slate.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingsSection(icon = Icons.Outlined.Storage, title = stringResource(R.string.settings_section_local_data), iconTint = MaterialTheme.colorScheme.error) {
+                Text(stringResource(R.string.settings_data_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(onClick = vm::addDemoData, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
-                        Text("Add demo items")
+                        Text(stringResource(R.string.settings_add_demo))
                     }
                     OutlinedButton(
                         onClick = vm::clearLocalData,
@@ -388,7 +390,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
-                        Text("Clear database")
+                        Text(stringResource(R.string.settings_clear_db))
                     }
                 }
                 if (state.dataToolsMessage.isNotBlank()) {
@@ -397,21 +399,21 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             }
 
             // Privacy
-            SettingsSection(icon = Icons.Outlined.Shield, title = "Privacy", iconTint = MaterialTheme.colorScheme.tertiary) {
-                PrivacyItem("OCR and local AI run on-device")
-                PrivacyItem("Ollama is optional and user-configured")
-                PrivacyItem("No backend hosted by us")
-                PrivacyItem("Data stays local unless you choose Ollama")
+            SettingsSection(icon = Icons.Outlined.Shield, title = stringResource(R.string.settings_section_privacy), iconTint = MaterialTheme.colorScheme.tertiary) {
+                PrivacyItem(stringResource(R.string.settings_privacy_1))
+                PrivacyItem(stringResource(R.string.settings_privacy_2))
+                PrivacyItem(stringResource(R.string.settings_privacy_3))
+                PrivacyItem(stringResource(R.string.settings_privacy_4))
             }
 
             // Round 3: Alarms
-            SettingsSection(icon = Icons.Outlined.Alarm, title = "Alarms", iconTint = MaterialTheme.colorScheme.primary) {
+            SettingsSection(icon = Icons.Outlined.Alarm, title = stringResource(R.string.settings_section_alarms), iconTint = MaterialTheme.colorScheme.primary) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Enable alarms", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_enable_alarms), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.alarmEnabled, onCheckedChange = vm::setAlarmsEnabled)
                 }
                 Row(
@@ -419,7 +421,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Alarm sound", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_alarm_sound), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.alarmSoundEnabled, onCheckedChange = vm::setAlarmSoundEnabled)
                 }
                 Row(
@@ -427,14 +429,14 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Vibrate", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_vibrate), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.alarmVibrationEnabled, onCheckedChange = vm::setAlarmVibrateEnabled)
                 }
                 // Round-3c defect F.7: the snooze stepper gets its own row.
                 // Five FilterChips inline in a SpaceBetween Row next to the
                 // label clip on narrow screens; label above, chips below.
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text("Snooze length (minutes)", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_snooze_length), style = MaterialTheme.typography.bodyMedium)
                     // Simple stepper: 5, 10, 15, 20, 30
                     val snoozeOptions = listOf(5, 10, 15, 20, 30)
                     Row(
@@ -454,7 +456,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 // Exact alarms (API 31+): ACTION_REQUEST_SCHEDULE_EXACT_ALARM.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PermissionRow(
-                        label = "Exact alarms",
+                        label = stringResource(R.string.settings_perm_exact_alarms),
                         granted = state.alarmPermissionStatus == "granted",
                         onClick = {
                             val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
@@ -466,7 +468,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 // Notifications (API 33+): runtime POST_NOTIFICATIONS request.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     PermissionRow(
-                        label = "Notifications",
+                        label = stringResource(R.string.settings_perm_notifications),
                         granted = state.notificationPermissionStatus == "granted",
                         onClick = {
                             notificationsLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -476,7 +478,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 // Full-screen intent (API 34+): ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     PermissionRow(
-                        label = "Full-screen alerts",
+                        label = stringResource(R.string.settings_perm_full_screen),
                         granted = state.fullScreenIntentStatus == "granted",
                         onClick = {
                             val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
@@ -490,15 +492,15 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             // Updates
             SettingsSection(
                 icon = Icons.Outlined.SystemUpdate,
-                title = "Updates",
+                title = stringResource(R.string.settings_section_updates),
                 iconTint = MaterialTheme.colorScheme.primary
             ) {
                 val statusText = when (val s = updateCheckState) {
-                    UpdateCheckUiState.Idle -> "Tap to check GitHub for the latest release."
-                    UpdateCheckUiState.Checking -> "Checking for updates..."
-                    UpdateCheckUiState.UpToDate -> "You're on the latest release."
-                    UpdateCheckUiState.Error -> "Couldn't reach GitHub. Try again later."
-                    is UpdateCheckUiState.Available -> "New release available: ${s.release.tag.ifBlank { s.release.name }}"
+                    UpdateCheckUiState.Idle -> stringResource(R.string.settings_update_idle)
+                    UpdateCheckUiState.Checking -> stringResource(R.string.settings_update_checking)
+                    UpdateCheckUiState.UpToDate -> stringResource(R.string.settings_update_uptodate)
+                    UpdateCheckUiState.Error -> stringResource(R.string.settings_update_error)
+                    is UpdateCheckUiState.Available -> stringResource(R.string.settings_update_available, s.release.tag.ifBlank { s.release.name })
                 }
                 Text(statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -508,7 +510,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         shape = RoundedCornerShape(12.dp),
                         enabled = updateCheckState !is UpdateCheckUiState.Checking
                     ) {
-                        Text("Check now")
+                        Text(stringResource(R.string.settings_check_now))
                     }
                     val available = updateCheckState as? UpdateCheckUiState.Available
                     if (available != null) {
@@ -522,7 +524,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                         ) {
                             Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Download")
+                            Text(stringResource(R.string.settings_download))
                         }
                     }
                 }
@@ -531,11 +533,11 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             // About & Support
             SettingsSection(
                 icon = Icons.Outlined.Language,
-                title = "About & Support",
+                title = stringResource(R.string.settings_section_about_support),
                 iconTint = MaterialTheme.colorScheme.primary
             ) {
                 Text(
-                    "Support the project and follow development updates.",
+                    stringResource(R.string.settings_about_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -546,7 +548,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("GitHub Repository")
+                    Text(stringResource(R.string.settings_github_repo))
                 }
                 FilledTonalButton(
                     onClick = { showSponsorModal = true },
@@ -555,13 +557,13 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 ) {
                     Icon(Icons.Outlined.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Sponsor / Buy Me a Coffee")
+                    Text(stringResource(R.string.settings_sponsor))
                 }
             }
 
             SettingsSection(
                 icon = Icons.Outlined.Language,
-                title = "More Apps",
+                title = stringResource(R.string.settings_section_more_apps),
                 iconTint = MaterialTheme.colorScheme.primary
             ) {
                 OutlinedButton(
@@ -571,7 +573,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("More apps from this developer")
+                    Text(stringResource(R.string.settings_more_apps))
                 }
             }
 
@@ -582,7 +584,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
     if (showSponsorModal) {
         AlertDialog(
             onDismissRequest = { showSponsorModal = false },
-            title = { Text("Support Pocket Assistant") },
+            title = { Text(stringResource(R.string.settings_sponsor_title, stringResource(R.string.app_name))) },
             text = {
                 AndroidView(
                     modifier = Modifier
@@ -604,7 +606,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
             },
             confirmButton = {
                 TextButton(onClick = { showSponsorModal = false }) {
-                    Text("Close")
+                    Text(stringResource(R.string.settings_close))
                 }
             }
         )
@@ -664,7 +666,7 @@ private fun PermissionRow(label: String, granted: Boolean, onClick: () -> Unit) 
         ) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             Text(
-                if (granted) "Granted" else "Tap to grant",
+                if (granted) stringResource(R.string.settings_perm_granted) else stringResource(R.string.settings_perm_tap_to_grant),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )

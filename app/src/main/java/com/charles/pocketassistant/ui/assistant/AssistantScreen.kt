@@ -93,7 +93,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
             TopAppBar(
                 title = {
                     Column {
-                        Text("Assistant", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.assistant_title), fontWeight = FontWeight.Bold)
                         if (state.currentThreadTitle.isNotBlank() && state.currentThreadTitle != "New chat") {
                             Text(
                                 state.currentThreadTitle,
@@ -107,15 +107,15 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                 },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.assistant_back))
                     }
                 },
                 actions = {
                     IconButton(onClick = { showHistory = true }) {
-                        Icon(Icons.Outlined.History, contentDescription = "History")
+                        Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.assistant_history))
                     }
                     IconButton(onClick = vm::startNewThread) {
-                        Icon(Icons.Outlined.Add, contentDescription = "New chat")
+                        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.assistant_new_chat))
                     }
                 }
             )
@@ -159,9 +159,9 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Text("Ask me anything", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "I can help with your imported items, tasks, reminders, and general questions.",
+                                stringResource(R.string.assistant_empty_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -183,7 +183,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     )
                 }
                 if (state.running) {
-                    item { PendingBubble(state.runningLabel.ifBlank { "Thinking..." }) }
+                    item { PendingBubble(state.runningLabel.ifBlank { stringResource(R.string.assistant_thinking) }) }
                 }
             }
 
@@ -231,7 +231,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SimpleInput(
-                        label = "Message",
+                        label = stringResource(R.string.assistant_message_label),
                         value = state.input,
                         onValue = vm::updateInput,
                         modifier = Modifier.weight(1f),
@@ -244,7 +244,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
+                            contentDescription = stringResource(R.string.assistant_send),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -261,9 +261,9 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Chat history", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.assistant_chat_history), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (state.threads.isEmpty()) {
-                    Text("No saved chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.assistant_no_saved_chats), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     state.threads.forEach { thread ->
                         ThreadRow(
@@ -501,8 +501,8 @@ private fun AssistantActionCard(
                 Text(
                     when {
                         isBulk -> stringResource(R.string.bulk_preview_header)
-                        action.type == "create_reminder" -> "Proposed reminder"
-                        else -> "Proposed task"
+                        action.type == "create_reminder" -> stringResource(R.string.assistant_proposed_reminder)
+                        else -> stringResource(R.string.assistant_proposed_task)
                     },
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelLarge
@@ -513,7 +513,7 @@ private fun AssistantActionCard(
                 Text(action.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (action.scheduledForLabel.isNotBlank()) {
-                Text("When: ${action.scheduledForLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.assistant_when_label, action.scheduledForLabel), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             if (!isBulk && action.fallbackNote.isNotBlank()) {
                 Text(action.fallbackNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -549,8 +549,8 @@ private fun AssistantActionCard(
                                 AssistantActionStatus.CONFIRMED -> stringResource(R.string.bulk_applied)
                                 else -> action.confirmationLabel
                             }
-                            action.status == AssistantActionStatus.APPLYING -> "Adding..."
-                            action.status == AssistantActionStatus.CONFIRMED -> "Added"
+                            action.status == AssistantActionStatus.APPLYING -> stringResource(R.string.assistant_adding)
+                            action.status == AssistantActionStatus.CONFIRMED -> stringResource(R.string.assistant_added)
                             else -> action.confirmationLabel
                         },
                         style = MaterialTheme.typography.labelMedium
@@ -566,7 +566,7 @@ private fun AssistantActionCard(
                         enabled = action.status == AssistantActionStatus.PROPOSED || action.status == AssistantActionStatus.FAILED
                     ) {
                         Text(
-                            if (action.status == AssistantActionStatus.FAILED) "Dismiss" else "Not now",
+                            if (action.status == AssistantActionStatus.FAILED) stringResource(R.string.assistant_dismiss) else stringResource(R.string.assistant_not_now),
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
