@@ -83,7 +83,12 @@ object BulkTaskPlanParser {
         val sel = result.selector.trim()
         if (sel.isEmpty() || result.indices.isNotEmpty()) return result
         if (!INDEX_SHAPE.matches(sel)) return result
-        return result.copy(selector = "", indices = listOf(sel.uppercase()))
+        // Round-4s: index-authoritative resolution. When an index-shaped selector
+        // ("T1") is folded to indices, clear the paired text field so the executor
+        // trusts indices only. The model sometimes pairs an index with the wrong
+        // title (device 4s failure: T1 paired with "R4Zebra alpha" instead of beta);
+        // keeping text caused the executor's intersection check to fail.
+        return result.copy(selector = "", indices = listOf(sel.uppercase()), text = "")
     }
 
     private val INDEX_SHAPE = Regex("^T[1-9][0-9]*$", RegexOption.IGNORE_CASE)
