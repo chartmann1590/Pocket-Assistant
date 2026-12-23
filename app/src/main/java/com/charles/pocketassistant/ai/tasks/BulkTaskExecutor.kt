@@ -149,21 +149,11 @@ object BulkTaskExecutor {
                     RuntimeException("Operation ${i + 1} ($verb) matched no tasks. Nothing was changed.")
                 )
             }
-            // Round-4l: the parser folds index-shaped selectors into indices
-            // (normalizeTarget), so a target that carries ONLY a recurrence field
-            // (no selector, no text) is a genuine model mistake. The executor
-            // rejects it honestly instead of guessing. Round-4o: indices + filter
-            // now resolves by intersection, so only indices + recurrence alone
-            // (no selector, no text) is rejected.
-            for (target in op.targets) {
-                val hasIndices = target.indices.any { it.isNotBlank() }
-                val hasOnlyRecurrence = target.recurrence.isNotBlank() && target.selector.isBlank() && target.text.isBlank()
-                if (hasIndices && hasOnlyRecurrence) {
-                    return Result.failure(
-                        RuntimeException("Operation ${i + 1}: target mixes explicit indices with a recurrence filter; pick one. Nothing was changed.")
-                    )
-                }
-            }
+            // Round-4p: removed the redundant indices+recurrence check here.
+            // Round-4o's intersection logic (lines 109-125) already handles
+            // indices + recurrence correctly: genuine filters resolve by
+            // intersection, and round-4p's parser normalization strips
+            // recurrence="none" before it reaches the executor.
             val changes = buildChanges(verb, op, distinct, nowMillis)
             resolvedOps += ResolvedOp(
                 verb = verb,
