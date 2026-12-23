@@ -278,18 +278,22 @@ class BulkPreviewCardTextTest {
     }
 
     @Test
-    fun `digit-free reply is kept as a secondary line`() {
+    fun `digit-free reply is dropped (4r executor summary is sole source)`() {
+        // Round-4r: Remove model reply entirely from card — executor's resolved
+        // summary is the only source of truth shown to the user.
         val card = AssistantViewModel.bulkPreviewCardText(
             reply = "Here is what I would change:",
             summary = "Complete 3 task(s)",
             resolvedOps = listOf(op("complete", listOf("Feed cat: done")))
         )
         assertTrue(card.startsWith("Complete 3 task(s)"))
-        assertTrue("digit-free reply must be kept", card.contains("Here is what I would change:"))
+        assertFalse("4r: digit-free reply must also be dropped", card.contains("Here is what I would change:"))
     }
 
     @Test
-    fun `reply identical to summary is not duplicated`() {
+    fun `reply identical to summary is not duplicated (4r reply is dropped)`() {
+        // Round-4r: reply is dropped entirely, so this test verifies the summary
+        // appears exactly once (the reply would have been dropped anyway).
         val card = AssistantViewModel.bulkPreviewCardText(
             reply = "Complete 3 task(s)",
             summary = "Complete 3 task(s)",

@@ -826,10 +826,11 @@ class AssistantViewModel @Inject constructor(
         }
 
         /**
-         * Card body for a bulk preview: the model's reply followed by the per-task
-         * change lines the executor resolved, capped so the card stays readable
-         * (overflow is counted). Round 4c fix for the blind preview card. Pure
-         * function so unit tests can assert it.
+         * Card body for a bulk preview: the executor's resolved summary followed by
+         * the per-task change lines, capped so the card stays readable (overflow is
+         * counted). Round 4c fix for the blind preview card; Round 4r removed the
+         * model's reply from the card entirely. Pure function so unit tests can
+         * assert it.
          */
         internal fun bulkPreviewCardText(
             reply: String,
@@ -837,15 +838,14 @@ class AssistantViewModel @Inject constructor(
             resolvedOps: List<BulkTaskExecutor.ResolvedOp>
         ): String {
             val sb = StringBuilder()
-            // Round-4m defect 3: the resolved summary leads the card — the model's
-            // reply is only kept as a secondary line when it contains no digits
-            // (a model reply with a count can disagree with the resolved count,
-            // as seen on device: "Marking 2 R4Zebra tasks done." vs 3 resolved).
+            // Round-4m defect 3: the resolved summary leads the card.
+            // Round-4r: the model's reply is dropped from the card entirely —
+            // the executor's resolved summary is the only source of truth shown
+            // to the user (a model reply with a count can disagree with the
+            // resolved count, as seen on device: "Marking 2 R4Zebra tasks done."
+            // vs 3 resolved).
             val resolvedLine = summary.ifBlank { "Here is what I would change:" }
             sb.append(resolvedLine)
-            if (reply.isNotBlank() && !reply.contains(Regex("\\d")) && reply.trim() != resolvedLine) {
-                sb.append('\n').append(reply.trim())
-            }
             val cap = 12
             if (resolvedOps.isNotEmpty()) {
                 sb.append('\n')
