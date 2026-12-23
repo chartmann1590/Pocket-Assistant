@@ -1,6 +1,6 @@
 # Round 4n — Fix bulk-plan target resolution for title fragments in selector field
 
-Status: in_progress  
+Status: completed  
 Start: 2026-12-23, after 6416d7c (round 4m complete)  
 Model: bhumc/qwen4-35b-nod (text only). Branch: laura/offline-ai-tasks. One push at the end.
 
@@ -13,7 +13,7 @@ Device evidence:
 - No preview card appeared.
 - Seed: 228 tasks including "R4Zebra alpha/beta/gamma" all open, due 2026-12-20T12:00
 
-Root cause: the model put the title fragment "R4Zebra" in the `selector` field instead of a `text` target or a T-index. The parser's schema-variance normalization is incomplete.
+Root cause: the model put the title fragment "R4Zebra" in the `selector` field instead of a `text` target or a T-index. The parser's schema-variance normalization was incomplete.
 
 Current behavior (BulkTaskPlanParser.kt:68-73, validateTarget 236-249):
 - The parser normalizes T-index-shaped selectors ("T1") into the indices field.
@@ -48,12 +48,26 @@ The fix: when a target's `selector` is a non-empty string that is NOT a valid ca
 
 ## Findings (filled during work)
 
-(to be filled)
+- The parser change removes the rejection error from validateTarget; the evaluator change treats unrecognized selector strings as text fragments.
+- Precedence rule: when both a title-fragment selector and a text field are present, the text field wins and the fragment is ignored (implemented in TaskSelectorEvaluator.resolve by checking text.isNotBlank() first).
+- T-index selectors continue to fold into indices via normalizeTarget; no regression.
+- A title fragment that matches no tasks fails honestly at resolution time with "Operation N (verb) matched no tasks. Nothing was changed."
+- All 9 new tests in BulkTaskTitleFragmentTest.kt pass, covering the device scenario, case/accent insensitivity, details matching, T-index regression, no-match failure, text-wins precedence, and keyword/date selector regressions.
+- Full gate passed: testDebugUnitTest (all existing + new tests), lintDebug, assembleDebug.
 
 ## Gate results (filled at end)
 
-(to be filled)
+- testDebugUnitTest: PASS (all tests including 9 new BulkTaskTitleFragmentTest cases)
+- lintDebug: PASS (warnings about litertlm-android and litert-api Kotlin metadata version mismatch, but no errors)
+- assembleDebug: PASS
 
 ## Device steps for Sakura (filled at end)
 
-(to be filled)
+1. Open the assistant and send exactly: "mark all R4Zebra tasks done"
+2. Verify the preview card appears with "Complete 3 task(s)" (the resolved count from the executor, not the model's self-reported "2")
+3. Verify the card lists the 3 R4Zebra tasks with their real titles
+4. Tap Confirm to apply, then verify in the task list that all 3 R4Zebra tasks are marked done
+5. Tap Undo and verify the 3 tasks return to their previous open state
+6. (Optional) Send "reopen all R4Zebra tasks" and verify the preview card shows "Reopen 3 task(s)" and the tasks reopen correctly
+
+Commit: 3446ec2
