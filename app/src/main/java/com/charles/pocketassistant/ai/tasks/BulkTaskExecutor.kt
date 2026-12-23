@@ -101,18 +101,39 @@ object BulkTaskExecutor {
                         )
                     }
                     val resolved = r.getOrThrow()
-                    // Round-4l: when a target carries BOTH an index and title
-                    // text, cross-check the indexed task against the text. If
-                    // the title doesn't contain the text, fail that target
-                    // honestly instead of acting on the wrong task.
-                    if (target.text.isNotBlank()) {
-                        val needle = TaskSelectorEvaluator.normalize(target.text)
-                        val hit = resolved.any { TaskSelectorEvaluator.normalize(it.title).contains(needle) }
-                        if (!hit) {
-                            targetErrors += "task ${target.indices.joinToString { it }} (\"${resolved.firstOrNull()?.title ?: "?"}\") doesn't match \"${target.text}\""
+                    
+                    // Round-4o: when a target carries BOTH indices AND a filter (selector or text),
+                    // resolve by INTERSECTION: the target resolves to exactly those indexed candidates
+                    // that ALSO match the filter. This handles the model's inconsistent addressing modes
+                    // without failing a plan whose intent is unambiguous.
+                    val hasFilter = target.selector.isNotBlank() || target.text.isNotBlank() || target.recurrence.isNotBlank()
+                    if (hasFilter) {
+                        // Build a synthetic selector from the target's filter fields and resolve
+                        // against the indexed candidates only.
+                        val filterSelector = Selector(
+                            selector = target.selector,
+                            text = target.text,
+                            recurrence = target.recurrence,
+                            indices = emptyList()
+                        )
+                        val filtered = TaskSelectorEvaluator.resolve(filterSelector, resolved, nowMillis, defaultZone)
+                        if (filtered.isEmpty()) {
+                            // Empty intersection: honest per-target failure, zero mutations.
+                            targetErrors += "task ${target.indices.joinToString { it }} (\"${resolved.firstOrNull()?.title ?: "?"}\") doesn't match the filter"
+                        } else {
+                            targets += filtered
                         }
+                    } else {
+                        // No filter: cross-check title text if present (round-4l behavior).
+                        if (target.text.isNotBlank()) {
+                            val needle = TaskSelectorEvaluator.normalize(target.text)
+                            val hit = resolved.any { TaskSelectorEvaluator.normalize(it.title).contains(needle) }
+                            if (!hit) {
+                                targetErrors += "task ${target.indices.joinToString { it }} (\"${resolved.firstOrNull()?.title ?: "?"}\") doesn't match \"${target.text}\""
+                            }
+                        }
+                        targets += resolved
                     }
-                    targets += resolved
                 } else {
                     targets += TaskSelectorEvaluator.resolve(target, allTasks, nowMillis, defaultZone)
                 }
@@ -129,17 +150,17 @@ object BulkTaskExecutor {
                 )
             }
             // Round-4l: the parser folds index-shaped selectors into indices
-            // (normalizeTarget), so a target that still carries BOTH indices
-            // AND other selector fields is a genuine model mistake. The
-            // executor rejects it honestly instead of guessing.
+            // (normalizeTarget), so a target that carries ONLY a recurrence field
+            // (no selector, no text) is a genuine model mistake. The executor
+            // rejects it honestly instead of guessing. Round-4o: indices + filter
+            // now resolves by intersection, so only indices + recurrence alone
+            // (no selector, no text) is rejected.
             for (target in op.targets) {
                 val hasIndices = target.indices.any { it.isNotBlank() }
-                val hasFields = target.selector.isNotBlank() || target.text.isNotBlank() || target.recurrence.isNotBlank()
-                if (hasIndices && hasFields && target.text.isNotBlank()) {
-                    // text + indices is fine: the executor cross-checks them above.
-                } else if (hasIndices && (target.selector.isNotBlank() || target.recurrence.isNotBlank())) {
+                val hasOnlyRecurrence = target.recurrence.isNotBlank() && target.selector.isBlank() && target.text.isBlank()
+                if (hasIndices && hasOnlyRecurrence) {
                     return Result.failure(
-                        RuntimeException("Operation ${i + 1}: target mixes explicit indices with selector filters; pick one. Nothing was changed.")
+                        RuntimeException("Operation ${i + 1}: target mixes explicit indices with a recurrence filter; pick one. Nothing was changed.")
                     )
                 }
             }

@@ -709,7 +709,8 @@ class BulkTaskOpsTest {
         assertTrue("Mismatched text must fail the plan: ${result.exceptionOrNull()?.message}", result.isFailure)
         val error = result.exceptionOrNull()!!.message!!
         assertTrue(error.contains("T1"))
-        assertTrue(error.contains("WRONG name"))
+        // Round-4o: error message now says "doesn't match the filter" instead of quoting the text.
+        assertTrue("Error should mention filter mismatch, got: $error", error.contains("doesn't match the filter"))
         // No Kotlin toString leak.
         assertFalse(error.contains("Selector("))
     }
