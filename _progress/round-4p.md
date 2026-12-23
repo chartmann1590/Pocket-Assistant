@@ -115,10 +115,10 @@ Build time: 43s, 69 actionable tasks (22 executed, 47 up-to-date)
 
 1. **a34d00e**: Progress file (this file) with plan and defect analysis
 2. **0f26a94**: 8 unit tests in BulkTaskRecurrenceNoneNormalizationTest.kt (TDD: written before fix, 4 regression tests passed, 4 expected to fail)
-3. **[parser-fix-commit]**: BulkTaskPlanParser.normalizeTarget strips recurrence="none" (case-insensitive) before folding T-index selectors
+3. **d28aa28**: BulkTaskPlanParser.normalizeTarget strips recurrence="none" (case-insensitive) before folding T-index selectors
 4. **8be0759**: BulkTaskExecutor: removed redundant indices+recurrence rejection (leftover from round-4l that conflicted with round-4o's intersection logic)
-5. **[prompt-tightening-commit]**: PromptFactory: added rule to omit recurrence field unless filtering by it (prevents model from padding targets with "recurrence":"none")
-6. **[this-commit]**: Progress file updated with findings, implementation details, gate results, and device steps
+5. **8cc055f**: PromptFactory: added rule to omit recurrence field unless filtering by it (prevents model from padding targets with "recurrence":"none")
+6. **ea5982d**: Progress file updated with findings, implementation details, gate results, and device steps
 
 ## Device steps for Sakura (filled at end)
 

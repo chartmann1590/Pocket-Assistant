@@ -64,12 +64,26 @@ object BulkTaskPlanParser {
      * resolves them against the real candidate rows; keep any title text so
      * the executor can cross-check it (defect: T1 used to fail as
      * "unknown selector" and leaked a Kotlin toString to the user).
+     *
+     * Round-4p fix: normalize recurrence="none" (case-insensitive) away so it
+     * becomes empty/absent BEFORE the executor's mixing check. The 1.5B model
+     * pads targets with recurrence="none" as a default; "none" means NO recurrence
+     * filter, so it should not count as a filter field when validating mixed-mode targets.
      */
     private fun normalizeTarget(target: Selector): Selector {
-        val sel = target.selector.trim()
-        if (sel.isEmpty() || target.indices.isNotEmpty()) return target
-        if (!INDEX_SHAPE.matches(sel)) return target
-        return target.copy(selector = "", indices = listOf(sel.uppercase()))
+        var result = target
+        
+        // Round-4p: strip recurrence="none" (case-insensitive) so it doesn't trigger
+        // the mixing check. Keep genuine recurrence filters ("annual", "any").
+        val rec = target.recurrence.trim().lowercase()
+        if (rec == "none") {
+            result = result.copy(recurrence = "")
+        }
+        
+        val sel = result.selector.trim()
+        if (sel.isEmpty() || result.indices.isNotEmpty()) return result
+        if (!INDEX_SHAPE.matches(sel)) return result
+        return result.copy(selector = "", indices = listOf(sel.uppercase()))
     }
 
     private val INDEX_SHAPE = Regex("^T[1-9][0-9]*$", RegexOption.IGNORE_CASE)
