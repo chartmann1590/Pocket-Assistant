@@ -1,0 +1,435 @@
+package com.charles.pocketassistant.ai.tasks
+
+import com.charles.pocketassistant.data.db.entity.TaskEntity
+import org.junit.Assert.*
+import org.junit.Test
+
+/**
+ * Round 4r: executor-side quantifier awareness tests.
+ *
+ * When the user says "first" or is ambiguous, text targets resolve to the FIRST
+ * candidate only (not all matching). Only "all"-shaped quantifiers (all/every/each,
+ * Spanish todas/todos/cada) keep the all-matches behavior; 4q's expansion safeguard
+ * still applies when a fragment is present.
+ *
+ * Test cases:
+ *  1. all=3: "mark all R4Zebra tasks done" resolves 3 (4q safeguard, regression)
+ *  2. first=1: "mark the first R4Zebra task done" resolves 1 (first candidate T1)
+ *  3. reopen singular=1: "reopen the first R4Zebra task" resolves 1
+ *  4. ambiguous=1: "mark R4Zebra tasks done" (no quantifier) resolves 1 (first match)
+ *  5. no expansion for singular: SINGULAR quantifier never triggers expandAllCoverage
+ *  6. indices respected with singular quantifier: T2 stays T2
+ *  7. spanish all=3: "marca todas las tareas R4Zebra" resolves 3 (bilingual gate)
+ *  8. english every=3: "mark every R4Zebra task done" resolves 3
+ *  9. spanish first=1: "marca la primera tarea R4Zebra" resolves 1
+ */
+class Round4rQuantifierTest {
+
+    private val now = 1703328000000L // 2023-12-23T12:00:00Z
+
+    private fun task(id: String, title: String, isDone: Boolean = false, dueAtLocal: String? = null): TaskEntity {
+        return TaskEntity(
+            id = id,
+            itemId = null,
+            title = title,
+            details = null,
+            dueAt = null,
+            isDone = isDone,
+            createdAt = now,
+            dueAtLocal = dueAtLocal
+        )
+    }
+
+    @Test
+    fun `all instruction resolves all 3 Zebras (4q safeguard regression)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: single text target (app will expand)
+        val plan = BulkTaskPlan(
+            reply = "Marking 3 R4Zebra tasks done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark all R4Zebra tasks done"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        assertEquals(1, resolvedPlan.ops.size)
+        val op = resolvedPlan.ops[0]
+        
+        // 4q safeguard should have expanded to all 3 Zebras
+        assertEquals(3, op.targetIds.size)
+        assertTrue(op.targetIds.contains("t1"))
+        assertTrue(op.targetIds.contains("t2"))
+        assertTrue(op.targetIds.contains("t3"))
+        
+        assertEquals("Complete 3 task(s)", op.summary)
+    }
+
+    @Test
+    fun `first instruction resolves only 1 Zebra (T1)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: bare text target (executor should resolve to first match only)
+        val plan = BulkTaskPlan(
+            reply = "Marking 1 task done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the first R4Zebra task done"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        assertEquals(1, resolvedPlan.ops.size)
+        val op = resolvedPlan.ops[0]
+        
+        // Singular quantifier: resolve to first candidate only (T1)
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t1", op.targetIds[0])
+        
+        assertEquals("Complete 1 task(s)", op.summary)
+    }
+
+    @Test
+    fun `reopen first instruction resolves only 1 task`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = true),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = true)
+        )
+        val allTasks = candidates
+
+        // Model output: bare text target with done selector
+        val plan = BulkTaskPlan(
+            reply = "Reopening 1 task.",
+            ops = listOf(
+                BulkOp(
+                    verb = "reopen",
+                    targets = listOf(
+                        Selector(selector = "done", text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "reopen the first R4Zebra task"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        assertEquals(1, resolvedPlan.ops.size)
+        val op = resolvedPlan.ops[0]
+        
+        // Singular quantifier: resolve to first match only
+        // T1 is done and matches "R4Zebra", so it should be the first match
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t1", op.targetIds[0])
+        
+        assertEquals("Reopen 1 task(s)", op.summary)
+    }
+
+    @Test
+    fun `ambiguous instruction resolves only 1 task (first match, not all)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: bare text target (no quantifier in instruction)
+        val plan = BulkTaskPlan(
+            reply = "Marking tasks done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark R4Zebra tasks done" // no "all", no "first"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        assertEquals(1, resolvedPlan.ops.size)
+        val op = resolvedPlan.ops[0]
+        
+        // Ambiguous quantifier: resolve to first match only (conservative)
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t1", op.targetIds[0])
+        
+        assertEquals("Complete 1 task(s)", op.summary)
+    }
+
+    @Test
+    fun `singular quantifier never triggers expandAllCoverage`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: bare text target
+        val plan = BulkTaskPlan(
+            reply = "Marking 1 task done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        // Test with SINGULAR quantifier
+        val quantifier = BulkTaskExecutor.extractQuantifier("mark the first R4Zebra task done")
+        assertEquals(BulkTaskExecutor.QuantifierType.SINGULAR, quantifier)
+
+        // Test with AMBIGUOUS quantifier
+        val quantifier2 = BulkTaskExecutor.extractQuantifier("mark R4Zebra tasks done")
+        assertEquals(BulkTaskExecutor.QuantifierType.AMBIGUOUS, quantifier2)
+
+        // Test with ALL quantifier
+        val quantifier3 = BulkTaskExecutor.extractQuantifier("mark all R4Zebra tasks done")
+        assertEquals(BulkTaskExecutor.QuantifierType.ALL, quantifier3)
+
+        // Verify that SINGULAR/AMBIGUOUS don't expand
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the first R4Zebra task done"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        val op = resolvedPlan.ops[0]
+        
+        // Should resolve to exactly 1, not expand to 2
+        assertEquals(1, op.targetIds.size)
+    }
+
+    @Test
+    fun `indices are respected even with singular quantifier`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: specific index T2 (not T1)
+        val plan = BulkTaskPlan(
+            reply = "Marking 1 task done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(indices = listOf("T2"))
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the first R4Zebra task done"
+        )
+
+        assertTrue(result.isSuccess)
+        val resolvedPlan = result.getOrThrow()
+        val op = resolvedPlan.ops[0]
+        
+        // When indices are used, respect what the model addressed (T2, not T1)
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t2", op.targetIds[0])
+    }
+
+    @Test
+    fun `spanish all instruction resolves all 3 Zebras`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        // Model output: single text target; Spanish "todas" must classify as ALL
+        val plan = BulkTaskPlan(
+            reply = "Marcando las 3 tareas R4Zebra.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.ALL,
+            BulkTaskExecutor.extractQuantifier("marca todas las tareas R4Zebra como hechas")
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "marca todas las tareas R4Zebra como hechas"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        // Spanish "todas" = all: no trim, text target keeps all 3 matches
+        assertEquals(3, op.targetIds.size)
+        assertEquals("Complete 3 task(s)", op.summary)
+    }
+
+    @Test
+    fun `english every instruction resolves all 3 Zebras`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        val plan = BulkTaskPlan(
+            reply = "Marking 3 R4Zebra tasks done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.ALL,
+            BulkTaskExecutor.extractQuantifier("mark every R4Zebra task done")
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark every R4Zebra task done"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        assertEquals(3, op.targetIds.size)
+        assertEquals("Complete 3 task(s)", op.summary)
+    }
+
+    @Test
+    fun `spanish first instruction resolves only 1 Zebra`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+        val allTasks = candidates
+
+        val plan = BulkTaskPlan(
+            reply = "Marcando la primera tarea.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.SINGULAR,
+            BulkTaskExecutor.extractQuantifier("marca la primera tarea R4Zebra como hecha")
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = allTasks,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "marca la primera tarea R4Zebra como hecha"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        // Spanish "la primera" = the first: resolve to first candidate only
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t1", op.targetIds[0])
+        assertEquals("Complete 1 task(s)", op.summary)
+    }
+}

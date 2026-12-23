@@ -22,6 +22,15 @@ import kotlinx.serialization.json.Json
  */
 object BulkTaskExecutor {
 
+    /**
+     * Round-4r: Quantifier types for text-target resolution.
+     *
+     * - ALL: instruction says "all X" → expand to all matching candidates (4q safeguard)
+     * - SINGULAR: instruction says "first", "the X", "one X" → resolve to first match only
+     * - AMBIGUOUS: no clear quantifier → resolve to first match only (conservative, never silently expand)
+     */
+    enum class QuantifierType { ALL, SINGULAR, AMBIGUOUS }
+
     /** One resolved operation: real targets + what changes. */
     @Serializable
     data class ResolvedOp(
@@ -84,6 +93,9 @@ object BulkTaskExecutor {
         // Round-4q: detect "all" instructions and extract the fragment for coverage safeguard.
         // Example: "mark all R4Zebra tasks done" -> fragment = "R4Zebra"
         val allFragment = extractAllFragment(userInstruction)
+        
+        // Round-4r: detect quantifier type for text-target resolution.
+        val quantifier = extractQuantifier(userInstruction)
         
         for ((i, op) in plan.ops.withIndex()) {
             val verb = op.verb.trim().lowercase()
@@ -158,6 +170,31 @@ object BulkTaskExecutor {
                 val expanded = expandAllCoverage(verb, distinct, candidates, allFragment)
                 if (expanded != null) {
                     distinct = expanded
+                }
+            }
+            
+            // Round-4r: singular/ambiguous quantifier — when the instruction is NOT "all",
+            // text targets resolve to the FIRST candidate only (not all matching).
+            // This prevents silent bulk expansion when the user said "first" or was ambiguous.
+            if (quantifier != QuantifierType.ALL && candidates.isNotEmpty()) {
+                // Check if this op was resolved by text target (no indices)
+                val usedIndices = op.targets.any { it.indices.isNotEmpty() }
+                if (!usedIndices) {
+                    // Text-target resolution: take only the first candidate that matches
+                    // Find the first candidate whose title matches any of the op's text targets
+                    val textTargets = op.targets.mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
+                    if (textTargets.isNotEmpty()) {
+                        val firstMatch = candidates.firstOrNull { candidate ->
+                            textTargets.any { needle ->
+                                TaskSelectorEvaluator.normalize(candidate.title).contains(
+                                    TaskSelectorEvaluator.normalize(needle)
+                                )
+                            }
+                        }
+                        if (firstMatch != null) {
+                            distinct = listOf(firstMatch)
+                        }
+                    }
                 }
             }
             
@@ -388,5 +425,59 @@ object BulkTaskExecutor {
         }
         
         return null
+    }
+
+    /**
+     * Round-4r: Detect the quantifier type from a user instruction.
+     *
+     * Rules (conservative, ordered):
+     * - ALL: instruction contains an "all"-shaped quantifier as a whole word
+     *   (English all/every/each, Spanish todo/todos/toda/todas/cada) → no trimming;
+     *   the 4q coverage safeguard applies when a fragment is present
+     * - SINGULAR: instruction contains "first"/"primera"/"primero", "the X", or "one"
+     * - AMBIGUOUS: everything else → resolve to first match only (never silently expand)
+     *
+     * SINGULAR and AMBIGUOUS resolve identically (first match only); the ALL check is
+     * the only behavioral branch. Spanish quantifiers are included because the app is
+     * bilingual — ViewModels' bulk-intent gate already recognises the same Spanish set
+     * (todas?/todos?/cada), and without them a Spanish "todas las tareas" instruction
+     * would regress from all-matches to first-match-only.
+     *
+     * Examples:
+     *   "mark all R4Zebra tasks done" -> ALL
+     *   "mark every R4Zebra task done" -> ALL
+     *   "marca todas las tareas R4Zebra como hechas" -> ALL
+     *   "mark the first R4Zebra task done" -> SINGULAR
+     *   "marca la primera tarea R4Zebra como hecha" -> SINGULAR
+     *   "reopen the first R4Zebra task" -> SINGULAR
+     *   "mark R4Zebra tasks done" -> AMBIGUOUS
+     *   "delete all overdue tasks" -> ALL
+     */
+    fun extractQuantifier(instruction: String): QuantifierType {
+        val trimmed = instruction.trim()
+        val lower = trimmed.lowercase()
+        
+        // Check for "all"-shaped quantifiers first (word boundary). Whole-word match
+        // so "install"/"finally"/"Allstate" never trigger it.
+        val allPattern = Regex("""\b(all|every|each|tod[oa]s?|cada)\b""")
+        if (allPattern.containsMatchIn(lower)) {
+            return QuantifierType.ALL
+        }
+        
+        // Check for singular markers (English + Spanish "first")
+        val singularPatterns = listOf(
+            Regex("""\b(first|primera?|primero?)\b"""),
+            Regex("""\bthe\s+\w+\b"""),  // "the X" pattern
+            Regex("""\bone\b""")
+        )
+        
+        for (pattern in singularPatterns) {
+            if (pattern.containsMatchIn(lower)) {
+                return QuantifierType.SINGULAR
+            }
+        }
+        
+        // Default: ambiguous (conservative, never silently expand)
+        return QuantifierType.AMBIGUOUS
     }
 }
