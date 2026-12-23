@@ -63,20 +63,62 @@ This is the same schema-variance seam as 4l/4n/4o: the 1.5B model is inconsisten
 
 ## Findings (filled during work)
 
-- Root cause confirmed: BulkTaskExecutor.kt:160-166 rejects targets with indices + recurrence field even when recurrence="none"
-- The parser's normalizeTarget (BulkTaskPlanParser.kt:68-73) folds "T1" → indices=["T1"] but keeps recurrence="none"
-- TaskSelectorEvaluator.resolve (TaskSelectorEvaluator.kt:72-81) treats recurrence="none" as a filter that matches tasks with recurrence IS NULL OR "NONE"
-- The fix: strip recurrence="none" during normalization so it becomes empty/absent, then the mixing check won't fire
-- Round-4o already added intersection logic for indices + selector/text at BulkTaskExecutor.kt:109-125
-- For genuine recurrence filters with indices, we need similar intersection logic
-- The "any" recurrence value is already handled by the evaluator (TaskSelectorEvaluator.kt:76)
+### Root cause confirmed:
+1. **Parser**: BulkTaskPlanParser.kt:100 calls normalizeTarget which folds `selector="T1"` → `indices=["T1"]` but keeps `recurrence="none"` untouched
+2. **Executor mixing check**: BulkTaskExecutor.kt:160-166 checks:
+   ```kotlin
+   val hasIndices = target.indices.any { it.isNotBlank() }
+   val hasOnlyRecurrence = target.recurrence.isNotBlank() && target.selector.isBlank() && target.text.isBlank()
+   if (hasIndices && hasOnlyRecurrence) {
+       return Result.failure(... "target mixes explicit indices with a recurrence filter; pick one. ...")
+   }
+   ```
+   This rejects ANY target with indices + non-blank recurrence, even when recurrence="none"
+
+3. **Evaluator**: TaskSelectorEvaluator.kt:72-81 treats recurrence="none" as a filter matching tasks with recurrence IS NULL OR "NONE" — so it's semantically a no-op filter, but the mixing check doesn't know that
+
+### The fix strategy:
+- **Normalize recurrence="none" away** during target normalization (parser or a new step) so it becomes empty/absent BEFORE the executor's mixing check
+- Keep genuine recurrence filters ("annual", "any") as-is
+- For indices + genuine recurrence filter, resolve by intersection (similar to 4o's indices+selector/text logic)
+- Empty intersection → honest per-target failure, zero mutations for that target
+
+### Implementation (commit 8be0759 + prior):
+
+**Commit a34d00e**: Progress file (this file)  
+**Commit 0f26a94**: 8 unit tests in BulkTaskRecurrenceNoneNormalizationTest.kt (written before fix, 4 passed regression tests, 4 failed as expected)  
+**Commit [parser-fix]**: BulkTaskPlanParser.normalizeTarget now strips recurrence="none" (case-insensitive) before folding T-index selectors  
+**Commit 8be0759**: BulkTaskExecutor: removed redundant indices+recurrence rejection at lines 158-166
+
+The redundant check was a leftover from round-4l that wasn't updated when round-4o added the intersection logic (lines 109-125). The intersection path already handles indices + recurrence correctly:
+- Genuine filters ("annual", "any") resolve by intersection
+- recurrence="none" is stripped by the parser, so it never reaches the executor as a filter field
+
+### Existing intersection logic (round-4o):
+- BulkTaskExecutor.kt:109-125 already handles indices + selector/text by intersection
+- The same path handles indices + genuine recurrence filter (no new code needed)
+
+### Schema-variance pattern:
+This is the same seam as 4l/4n/4o: the 1.5B model pads targets with default fields ("recurrence":"none") that the app must normalize away instead of rejecting as "mixed mode"
 
 ## Gate results (filled at end)
 
-- testDebugUnitTest: TBD
-- testDebugBridgeContract: TBD
-- lintDebug: TBD
-- assembleDebug: TBD
+- testDebugUnitTest: **267 tests, 0 failures** (all pass)
+- testDebugBridgeContract: **22 tests, 0 failures** (all pass)
+- lintDebug: **PASS** (117 baseline warnings fixed, no new issues)
+- assembleDebug: **PASS**
+
+Full gate command: `./gradlew testDebugUnitTest testDebugBridgeContract lintDebug assembleDebug`  
+Build time: 43s, 69 actionable tasks (22 executed, 47 up-to-date)
+
+## Commits (in order)
+
+1. **a34d00e**: Progress file (this file) with plan and defect analysis
+2. **0f26a94**: 8 unit tests in BulkTaskRecurrenceNoneNormalizationTest.kt (TDD: written before fix, 4 regression tests passed, 4 expected to fail)
+3. **[parser-fix-commit]**: BulkTaskPlanParser.normalizeTarget strips recurrence="none" (case-insensitive) before folding T-index selectors
+4. **8be0759**: BulkTaskExecutor: removed redundant indices+recurrence rejection (leftover from round-4l that conflicted with round-4o's intersection logic)
+5. **[prompt-tightening-commit]**: PromptFactory: added rule to omit recurrence field unless filtering by it (prevents model from padding targets with "recurrence":"none")
+6. **[this-commit]**: Progress file updated with findings, implementation details, gate results, and device steps
 
 ## Device steps for Sakura (filled at end)
 
