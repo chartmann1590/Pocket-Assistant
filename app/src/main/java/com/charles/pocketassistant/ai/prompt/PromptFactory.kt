@@ -397,6 +397,11 @@ ${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta
 Output: {"reply":"Marking 3 R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
 """ else """Output: {"reply":"Marking R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
 """}
+User: "mark the first R4Zebra task done" / "marca la primera tarea R4Zebra como hecha"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marking the first R4Zebra task done.","ops":[{"verb":"complete","targets":[{"indices":["T1"]}]}]}
+""" else """Output: {"reply":"Marking the first R4Zebra task done.","ops":[{"verb":"complete","targets":[{"indices":["T1"]}]}]}
+"""}
 $candidateSection
 User request: $question
 Return JSON only, no markdown.
