@@ -639,14 +639,12 @@ class BulkTaskOpsTest {
     // ---- round-4l: leg-2 index selectors + app-side list reads ----------------
 
     @Test
-    fun round4lLeg2IndexSelectorsResolveAgainstCandidatesAndCrossCheckText() {
-        // The exact leg-2 shape that failed on-device: a bare
-        // {"verb":..,"targets":[..]} plan (no reply/ops wrapper) whose
-        // targets carry BOTH the T-number the model sent and the text it
-        // saw next to it. The T-number must fold into indices (kept as the
-        // "T1" token), and the text cross-check must accept a real match.
-        // Uses real seed rows: laura-test-001 "Task 1: review item 1" is
-        // candidate T1, laura-test-002 "Task 2: review item 2" is T2.
+    fun round4sIndexShapedSelectorClearsPairedTextForAuthoritativeResolution() {
+        // Round-4s: index-authoritative resolution. When an index-shaped selector
+        // ("T1") is folded to indices, the parser CLEARS the paired text field so
+        // the executor trusts indices only. Device 4s failure: model paired T1 with
+        // "R4Zebra alpha" (wrong title); keeping text caused intersection check to fail.
+        // Now: indices win, text is ignored for resolution.
         val db = seedDb(context())
         val task1 = allTasks(db).first { it.id == "laura-test-001" }
         val task2 = allTasks(db).first { it.id == "laura-test-002" }
@@ -661,10 +659,10 @@ class BulkTaskOpsTest {
         assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
         val valid = plan as PlanResult.Valid
         val target = valid.plan.ops.single().targets.first()
-        // Index-shaped selector folded into indices; selector field cleared.
+        // Index-shaped selector folded into indices; selector and text BOTH cleared.
         assertEquals(listOf("T1"), target.indices)
         assertEquals("", target.selector)
-        assertEquals("Task 1: review item 1", target.text)
+        assertEquals("", target.text) // Round-4s: text cleared for index-authoritative resolution.
 
         // The candidate list the app actually sent, in render order.
         val result = BulkTaskExecutor.preview(
@@ -684,10 +682,12 @@ class BulkTaskOpsTest {
     }
 
     @Test
-    fun round4lIndexSelectorWithMismatchedTextFailsPerTarget() {
-        // Text mismatch fails only that target, honestly: T1's indexed row
-        // ("Task 1: review item 1") does not contain "WRONG name", so the
-        // whole preview fails with a plain-language error naming T1.
+    fun round4sIndexShapedSelectorWithMismatchedTextResolvesByIndex() {
+        // Round-4s: index-authoritative resolution. When an index-shaped selector
+        // ("T1") is folded to indices, text is CLEARED. Even if the model paired
+        // T1 with "WRONG name", the executor resolves T1 by index only (no text
+        // cross-check). This fixes device 4s failure where T1 was paired with
+        // the wrong title and the plan failed unnecessarily.
         val db = seedDb(context())
         val task1 = allTasks(db).first { it.id == "laura-test-001" }
         val task2 = allTasks(db).first { it.id == "laura-test-002" }
@@ -698,6 +698,14 @@ class BulkTaskOpsTest {
         )
         assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
         val valid = plan as PlanResult.Valid
+        
+        // Verify text was cleared for both targets.
+        val targets = valid.plan.ops.single().targets
+        assertEquals(listOf("T1"), targets[0].indices)
+        assertEquals("", targets[0].text) // Text cleared even though it was "WRONG name".
+        assertEquals(listOf("T2"), targets[1].indices)
+        assertEquals("", targets[1].text)
+        
         val result = BulkTaskExecutor.preview(
             valid.plan,
             allTasks(db),
@@ -705,14 +713,11 @@ class BulkTaskOpsTest {
             nyMillis("2026-12-20"),
             "America/New_York",
         )
-        // Preview fails because T1 has a text mismatch.
-        assertTrue("Mismatched text must fail the plan: ${result.exceptionOrNull()?.message}", result.isFailure)
-        val error = result.exceptionOrNull()!!.message!!
-        assertTrue(error.contains("T1"))
-        // Round-4o: error message now says "doesn't match the filter" instead of quoting the text.
-        assertTrue("Error should mention filter mismatch, got: $error", error.contains("doesn't match the filter"))
-        // No Kotlin toString leak.
-        assertFalse(error.contains("Selector("))
+        // Preview succeeds because indices resolve authoritatively (no text mismatch check).
+        assertTrue("Preview should succeed with index-authoritative resolution: ${result.exceptionOrNull()?.message}", result.isSuccess)
+        val preview = result.getOrThrow()
+        assertEquals(1, preview.ops.size)
+        assertEquals(listOf("laura-test-001", "laura-test-002"), preview.ops[0].targetIds)
     }
 
     @Test

@@ -184,8 +184,12 @@ class BulkTaskTitleFragmentTest {
     }
 
     @Test
-    fun validTindexSelectorWithTextStillCrossChecks() {
-        // Round-4l behavior: T-index + text cross-checks the indexed task against text.
+    fun round4sIndexShapedSelectorWithTextResolvesByIndex() {
+        // Round-4s: index-authoritative resolution. When an index-shaped selector
+        // ("T1") is folded to indices, text is CLEARED. Even if the model paired
+        // T1 with "Second" (which doesn't match T1's actual title "First"), the
+        // executor resolves T1 by index only. This fixes device 4s failure where
+        // T1 was paired with the wrong title and the plan failed unnecessarily.
         val tasks = listOf(
             task("t1", "First"),
             task("t2", "Second task"),
@@ -198,11 +202,18 @@ class BulkTaskTitleFragmentTest {
         assertTrue(parseResult is PlanResult.Valid)
 
         val plan = (parseResult as PlanResult.Valid).plan
+        val target = plan.ops[0].targets[0]
+        
+        // Verify text was cleared.
+        assertEquals(listOf("T1"), target.indices)
+        assertEquals("", target.text)
+        
         val previewResult = BulkTaskExecutor.preview(plan, tasks, candidates, 1703102400000L, "America/New_York")
-        assertTrue("Preview must fail when indexed task doesn't match text", previewResult.isFailure)
-
-        val error = previewResult.exceptionOrNull()?.message ?: ""
-        assertTrue(error.contains("doesn't match"))
+        // Preview succeeds because indices resolve authoritatively (no text mismatch check).
+        assertTrue("Preview should succeed with index-authoritative resolution", previewResult.isSuccess)
+        
+        val resolved = previewResult.getOrThrow()
+        assertEquals(listOf("t1"), resolved.ops[0].targetIds.sorted())
     }
 
     @Test
