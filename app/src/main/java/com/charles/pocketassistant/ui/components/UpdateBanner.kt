@@ -28,9 +28,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.domain.LatestRelease
 import java.text.DateFormat
 import java.util.Date
@@ -42,6 +45,8 @@ fun UpdateBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val newerBuildMessage = stringResource(R.string.update_newer_build_available)
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -68,13 +73,13 @@ fun UpdateBanner(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "Update available",
+                        stringResource(R.string.update_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        buildSubtitle(release),
+                        buildSubtitle(release, newerBuildMessage),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         maxLines = 2,
@@ -84,7 +89,7 @@ fun UpdateBanner(
                 IconButton(onClick = onDismiss) {
                     Icon(
                         Icons.Outlined.Close,
-                        contentDescription = "Dismiss update",
+                        contentDescription = stringResource(R.string.update_content_desc_dismiss),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                     )
                 }
@@ -98,7 +103,7 @@ fun UpdateBanner(
             ) {
                 TextButton(onClick = onDismiss) {
                     Text(
-                        "Later",
+                        stringResource(R.string.update_later_button),
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
@@ -110,14 +115,14 @@ fun UpdateBanner(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Download", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.update_download_button), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
     }
 }
 
-private fun buildSubtitle(release: LatestRelease): String {
+private fun buildSubtitle(release: LatestRelease, newerBuildMessage: String): String {
     val parts = mutableListOf<String>()
     if (release.tag.isNotBlank()) parts += release.tag
     if (release.publishedAtMillis > 0) {
@@ -128,5 +133,5 @@ private fun buildSubtitle(release: LatestRelease): String {
         val mb = release.apkSizeBytes / (1024.0 * 1024.0)
         parts += String.format(java.util.Locale.US, "%.1f MB", mb)
     }
-    return parts.joinToString(" · ").ifBlank { "A newer build is available on GitHub." }
+    return parts.joinToString(" · ").ifBlank { newerBuildMessage }
 }

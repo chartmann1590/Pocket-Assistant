@@ -32,8 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.charles.pocketassistant.R
 
 @Composable
 fun ProcessingSheet(ocrProgress: Int, aiProgress: Int, mode: String, onCancel: () -> Unit) {
@@ -60,18 +62,18 @@ fun ProcessingSheet(ocrProgress: Int, aiProgress: Int, mode: String, onCancel: (
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "Processing",
+                stringResource(R.string.processing_title),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             IconButton(onClick = onCancel) {
-                Icon(Icons.Outlined.Close, contentDescription = "Cancel")
+                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.processing_content_desc_cancel))
             }
         }
 
         ProcessingStep(
             icon = { Icon(Icons.Outlined.DocumentScanner, contentDescription = null, modifier = Modifier.size(20.dp)) },
-            label = "OCR text recognition",
+            label = stringResource(R.string.processing_step_ocr),
             progress = ocrProgress,
             isActive = ocrProgress in 1..99,
             pulseAlpha = pulseAlpha
@@ -79,7 +81,7 @@ fun ProcessingSheet(ocrProgress: Int, aiProgress: Int, mode: String, onCancel: (
 
         ProcessingStep(
             icon = { Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(20.dp)) },
-            label = "AI analysis",
+            label = stringResource(R.string.processing_step_ai),
             progress = aiProgress,
             isActive = aiProgress in 1..99,
             pulseAlpha = pulseAlpha
@@ -102,10 +104,10 @@ fun ProcessingSheet(ocrProgress: Int, aiProgress: Int, mode: String, onCancel: (
             )
             Text(
                 when {
-                    mode.equals("local", ignoreCase = true) -> "Processing locally on-device"
-                    mode.equals("ollama", ignoreCase = true) -> "Processing via Ollama server"
-                    mode.isBlank() -> "Preparing..."
-                    else -> "Mode: $mode"
+                    mode.equals("local", ignoreCase = true) -> stringResource(R.string.processing_mode_local)
+                    mode.equals("ollama", ignoreCase = true) -> stringResource(R.string.processing_mode_ollama)
+                    mode.isBlank() -> stringResource(R.string.processing_preparing)
+                    else -> stringResource(R.string.processing_mode_custom, mode)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -154,7 +156,7 @@ private fun ProcessingStep(
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 )
                 if (progress >= 100) {
-                    Text("Complete", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    Text(stringResource(R.string.processing_complete), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 }
             }
             if (progress in 1..99) {

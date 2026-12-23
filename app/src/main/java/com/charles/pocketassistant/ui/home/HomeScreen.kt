@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.data.db.entity.ItemEntity
 import com.charles.pocketassistant.ui.HomeViewModel
 import com.charles.pocketassistant.ui.ImportViewModel
@@ -101,9 +103,9 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Pocket Assistant", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold)
                         Text(
-                            "Your local AI organizer",
+                            stringResource(R.string.home_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -112,17 +114,17 @@ fun HomeScreen(
                 actions = {
                     if (com.charles.pocketassistant.BuildConfig.ADS_ENABLED) {
                         IconButton(onClick = { nav.navigate("rewards") }) {
-                            Icon(Icons.Outlined.Star, contentDescription = "Rewards")
+                            Icon(Icons.Outlined.Star, contentDescription = stringResource(R.string.home_content_desc_rewards))
                         }
                     }
                     IconButton(onClick = { nav.navigate("tasks") }) {
-                        Icon(Icons.Outlined.TaskAlt, contentDescription = "Tasks")
+                        Icon(Icons.Outlined.TaskAlt, contentDescription = stringResource(R.string.home_content_desc_tasks))
                     }
                     IconButton(onClick = { nav.navigate("assistant") }) {
-                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Assistant")
+                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = stringResource(R.string.home_content_desc_assistant))
                     }
                     IconButton(onClick = { nav.navigate("settings") }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                        Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.home_content_desc_settings))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -135,7 +137,7 @@ fun HomeScreen(
                 onClick = { nav.navigate("import") },
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Quick add", tint = MaterialTheme.colorScheme.onPrimary)
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.home_content_desc_quick_add), tint = MaterialTheme.colorScheme.onPrimary)
             }
         }
     ) { padding ->
@@ -169,12 +171,12 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 4.dp),
-                    placeholder = { Text("Search items...") },
+                    placeholder = { Text(stringResource(R.string.home_search_placeholder)) },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     trailingIcon = {
                         if (searchQuery.isNotBlank()) {
                             IconButton(onClick = { homeViewModel.clearSearch() }) {
-                                Icon(Icons.Outlined.Clear, contentDescription = "Clear search", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.Clear, contentDescription = stringResource(R.string.home_content_desc_clear_search), modifier = Modifier.size(20.dp))
                             }
                         }
                     },
@@ -200,12 +202,12 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (searchQuery.isNotBlank()) "Search results" else "Recent items",
+                        if (searchQuery.isNotBlank()) stringResource(R.string.home_search_results) else stringResource(R.string.home_recent_items),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "${displayItems.size} items",
+                        stringResource(R.string.home_item_count, displayItems.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -213,11 +215,17 @@ fun HomeScreen(
             }
 
             item {
+                val filters = listOf(
+                    stringResource(R.string.home_filter_all),
+                    stringResource(R.string.home_filter_bills),
+                    stringResource(R.string.home_filter_messages),
+                    stringResource(R.string.home_filter_appointments),
+                    stringResource(R.string.home_filter_notes)
+                )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val filters = listOf("All", "Bills", "Messages", "Appointments", "Notes")
                     items(filters) { label ->
                         FilterChip(
                             selected = selectedFilter == label,
@@ -315,13 +323,13 @@ private fun ItemCard(item: ItemEntity, summary: String? = null, priorityScore: F
                             .background(classColor)
                     )
                     Text(
-                        item.classification?.replaceFirstChar { it.uppercase() } ?: "Unknown",
+                        item.classification?.replaceFirstChar { it.uppercase() } ?: stringResource(R.string.home_classification_unknown),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = classColor
                     )
                     if (priorityScore != null && priorityScore > 0.5f) {
-                        val urgencyLabel = if (priorityScore > 0.7f) "Urgent" else "High"
+                        val urgencyLabel = if (priorityScore > 0.7f) stringResource(R.string.home_urgency_urgent) else stringResource(R.string.home_urgency_high)
                         val urgencyColor = if (priorityScore > 0.7f) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.tertiary
                         Text(
@@ -351,7 +359,7 @@ private fun ItemCard(item: ItemEntity, summary: String? = null, priorityScore: F
             )
             if (!item.sourceApp.isNullOrBlank()) {
                 Text(
-                    "via ${item.sourceApp}",
+                    stringResource(R.string.home_via_source, item.sourceApp.orEmpty()),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -382,12 +390,12 @@ private fun EmptyState(modifier: Modifier = Modifier) {
             )
         }
         Text(
-            "No items yet",
+            stringResource(R.string.home_empty_title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold
         )
         Text(
-            "Import a screenshot, bill, PDF, or paste some text to get started.",
+            stringResource(R.string.home_empty_message),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 32.dp),
@@ -396,14 +404,15 @@ private fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
 private fun formatRelativeTime(millis: Long): String {
     val now = System.currentTimeMillis()
     val diff = now - millis
     return when {
-        diff < 60_000 -> "Just now"
-        diff < 3_600_000 -> "${diff / 60_000}m ago"
-        diff < 86_400_000 -> "${diff / 3_600_000}h ago"
-        diff < 172_800_000 -> "Yesterday"
+        diff < 60_000 -> stringResource(R.string.home_time_just_now)
+        diff < 3_600_000 -> stringResource(R.string.home_time_minutes_ago, diff / 60_000)
+        diff < 86_400_000 -> stringResource(R.string.home_time_hours_ago, diff / 3_600_000)
+        diff < 172_800_000 -> stringResource(R.string.home_time_yesterday)
         else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(millis))
     }
 }
