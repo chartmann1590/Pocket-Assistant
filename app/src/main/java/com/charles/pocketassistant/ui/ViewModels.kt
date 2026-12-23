@@ -1303,7 +1303,7 @@ class AssistantViewModel @Inject constructor(
             is PlanResult.Valid -> {
                 val nowMillis = System.currentTimeMillis()
                 val zone = TimeZone.getDefault().id
-                val previewed = BulkTaskExecutor.preview(parsed.plan, allTasks, candidates, nowMillis, zone)
+                val previewed = BulkTaskExecutor.preview(parsed.plan, allTasks, candidates, nowMillis, zone, question)
                 if (previewed.isFailure) {
                     postBulkReply(question, threadId, userCreatedAt,
                         previewed.exceptionOrNull()?.message ?: "Could not resolve the tasks. Nothing was changed.")

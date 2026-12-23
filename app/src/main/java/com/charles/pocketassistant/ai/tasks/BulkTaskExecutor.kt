@@ -75,10 +75,16 @@ object BulkTaskExecutor {
         allTasks: List<TaskEntity>,
         candidates: List<TaskEntity>,
         nowMillis: Long,
-        defaultZone: String
+        defaultZone: String,
+        userInstruction: String = ""
     ): Result<ResolvedPlan> {
         val resolvedOps = mutableListOf<ResolvedOp>()
         val affectedIds = mutableSetOf<String>()
+        
+        // Round-4q: detect "all" instructions and extract the fragment for coverage safeguard.
+        // Example: "mark all R4Zebra tasks done" -> fragment = "R4Zebra"
+        val allFragment = extractAllFragment(userInstruction)
+        
         for ((i, op) in plan.ops.withIndex()) {
             val verb = op.verb.trim().lowercase()
             // Round-4l: resolve targets. Indices resolve against the candidate
@@ -143,7 +149,18 @@ object BulkTaskExecutor {
                     RuntimeException("Operation ${i + 1}: ${targetErrors.joinToString("; ")}. Nothing was changed.")
                 )
             }
-            val distinct = targets.distinctBy { it.id }
+            var distinct = targets.distinctBy { it.id }
+            
+            // Round-4q: "all" coverage safeguard — when the user instruction is an "all <fragment>"
+            // bulk instruction, candidates were sent, and the resolved plan covers a proper subset
+            // of candidates whose titles match the fragment, expand to ALL matching candidates.
+            if (allFragment != null && candidates.isNotEmpty()) {
+                val expanded = expandAllCoverage(verb, distinct, candidates, allFragment)
+                if (expanded != null) {
+                    distinct = expanded
+                }
+            }
+            
             if (distinct.isEmpty() && verb != "list" && verb != "create") {
                 return Result.failure(
                     RuntimeException("Operation ${i + 1} ($verb) matched no tasks. Nothing was changed.")
@@ -250,4 +267,126 @@ object BulkTaskExecutor {
                 "• ${t.title} (due $due)$done"
             }
         }
+
+    /**
+     * Extract the fragment from an "all <fragment>" instruction.
+     *
+     * Examples:
+     *   "mark all R4Zebra tasks done" -> "R4Zebra"
+     *   "delete all overdue tasks" -> "overdue"
+     *   "complete all tasks" -> null (no fragment to match)
+     *
+     * Returns null if the instruction doesn't contain "all" or has no meaningful fragment.
+     */
+    private fun extractAllFragment(instruction: String): String? {
+        val trimmed = instruction.trim()
+        
+        // Find "all" anywhere in the instruction (case-insensitive, word boundary)
+        val allIndex = trimmed.indexOf("all ")
+        if (allIndex == -1) return null
+        
+        // Extract everything after "all " up to the next verb or end of string.
+        // Common patterns: "all X tasks", "all X", "all X done", "all X deleted"
+        val afterAll = trimmed.substring(allIndex + 4).trim()
+        if (afterAll.isEmpty()) return null
+        
+        // Remove trailing verbs like "done", "tasks", "deleted", etc.
+        val fragments = mutableListOf<String>()
+        var current = StringBuilder()
+        var i = 0
+        
+        while (i < afterAll.length) {
+            val word = afterAll.substring(i).takeWhile { !it.isWhitespace() }
+            val lower = word.lowercase()
+            
+            // Stop at common verb boundaries
+            if (lower in setOf("done", "deleted", "completed", "tasks", "task", "resolved")) {
+                if (current.isNotEmpty()) {
+                    fragments.add(current.toString())
+                    current = StringBuilder()
+                }
+                break
+            }
+            
+            current.append(word).append(" ")
+            i += word.length + 1
+        }
+        
+        if (current.isNotEmpty()) fragments.add(current.toString())
+        
+        // Return the first meaningful fragment (usually the task name/pattern)
+        return fragments.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Check if a task title matches the "all" fragment.
+     *
+     * Matching rules:
+     *   - Case-insensitive substring match
+     *   - For "overdue", check if the task is overdue (due date in the past)
+     *   - For other fragments, check if the title contains the fragment
+     */
+    private fun matchesAllFragment(task: TaskEntity, fragment: String): Boolean {
+        val normalizedFragment = fragment.trim().lowercase()
+        
+        // Special case: "overdue" checks if task is past due
+        if (normalizedFragment == "overdue") {
+            val dueAt = task.dueAtLocal ?: return false
+            val dueMillis = BulkTaskPlanParser.parseIsoLocal(dueAt)?.let {
+                it.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            } ?: return false
+            return dueMillis < System.currentTimeMillis()
+        }
+        
+        // General case: case-insensitive substring match
+        val normalizedTitle = task.title.trim().lowercase()
+        return normalizedTitle.contains(normalizedFragment)
+    }
+
+    /**
+     * Expand the resolved targets to ALL matching candidates when the user said "all".
+     *
+     * Rules:
+     *   - Only add real candidate rows (never invent tasks)
+     *   - Never add done tasks to complete ops
+     *   - Never add open tasks to reopen ops
+     *   - If the resolved set already covers all matching candidates, return null (no expansion needed)
+     *   - If the resolved set is a proper subset, expand to all matching candidates
+     *
+     * Returns null if no expansion is needed, otherwise the expanded list.
+     */
+    private fun expandAllCoverage(
+        verb: String,
+        resolved: List<TaskEntity>,
+        candidates: List<TaskEntity>,
+        fragment: String
+    ): List<TaskEntity>? {
+        // Find all candidates that match the fragment
+        val matching = candidates.filter { matchesAllFragment(it, fragment) }
+        
+        if (matching.isEmpty()) return null
+        
+        // Filter matching candidates based on the verb's constraints
+        val eligibleMatching = when (verb) {
+            "complete" -> matching.filter { !it.isDone }
+            "reopen" -> matching.filter { it.isDone }
+            else -> matching
+        }
+        
+        // Check if the resolved set already covers all eligible candidates
+        val resolvedIds = resolved.map { it.id }.toSet()
+        val eligibleIds = eligibleMatching.map { it.id }.toSet()
+        
+        if (resolvedIds.containsAll(eligibleIds)) {
+            return null // Already complete, no expansion needed
+        }
+        
+        // Check if resolved is a proper subset (some but not all)
+        if (resolvedIds.any { it in eligibleIds } && !resolvedIds.containsAll(eligibleIds)) {
+            // Expand: return all eligible candidates
+            return eligibleMatching
+        }
+        
+        return null
+    }
 }
