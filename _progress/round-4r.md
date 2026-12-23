@@ -141,3 +141,8 @@ Also: few-shot parser test — feed the prompt examples through `BulkTaskPlanPar
 ## Follow-ups
 
 - 4q extractAllFragment is English-only; consider a bilingual fragment extractor later.
+
+## CI
+
+- Push 2026-12-23 19:29 UTC (6c59c7a..885a1a5). Run ids 51419237012 (Build and release),
+  51419237094 (Tests) — in_progress at push+35s. Checked once, no polling per rules.
