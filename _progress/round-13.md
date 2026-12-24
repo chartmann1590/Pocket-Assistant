@@ -51,8 +51,8 @@ Robolectric/Shadow tests cannot prove BAL delivery (device proves that), but pin
 - [x] Write this _progress/round-13.md FIRST and commit it
 - [x] Implement ActivityOptions.makeBasic() with BAL opt-in in AlarmScheduler.activityAlarmPendingIntent()
 - [x] Extract options-bundle construction into internal pure helper (activityAlarmOptions())
-- [ ] Extend AlarmActivityAlarmTest with options-bundle test (capture PendingIntent, assert intent/identity)
-- [ ] Add Robolectric test at sdk=34 asserting mode value read back from bundle
+- [x] Extend AlarmActivityAlarmTest with options-bundle test (capture PendingIntent, assert intent/identity)
+- [x] Add Robolectric test at sdk=34 asserting mode value read back from bundle
 - [ ] Run gate: ./gradlew testDebugUnitTest lintDebug assembleDebug --offline
 - [ ] Extract exact test counts from XML reports
 - [ ] Document in round-13.md: what changed, gate numbers, exact device steps for Sakura
