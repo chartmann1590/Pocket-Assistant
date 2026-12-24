@@ -107,6 +107,13 @@ object TaskCsvFormat {
             val record = splitCsvLine(csv, lineIndex)
             val fields = record.fields
             
+            // Skip blank lines (a trailing newline, or a blank line between
+            // records) — they are not data records and must not be counted.
+            if (fields.size == 1 && fields[0].isEmpty()) {
+                lineIndex = record.end
+                continue
+            }
+            
             if (fields.size != expectedColumns) {
                 throw ImportFormatException("Row #$rowIndex has ${fields.size} fields (expected $expectedColumns)")
             }

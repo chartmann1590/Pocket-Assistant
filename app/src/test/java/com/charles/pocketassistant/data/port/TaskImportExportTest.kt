@@ -1,8 +1,10 @@
 package com.charles.pocketassistant.data.port
 
 import com.charles.pocketassistant.data.db.TaskSchemaSql
+import com.charles.pocketassistant.data.db.entity.TaskEntity
 import com.charles.pocketassistant.data.recurrence.RecurrenceEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -300,6 +302,225 @@ task-1,Buy milk,2026-12-18T09:00:00,America/New_York,NONE
             assertTrue(e.message!!.contains("fields"))
         }
         assertEquals(0, taskCount())
+    }
+
+    // ---------- CSV multiline-field tests (round 9) ----------
+
+    /** A task fixture for CSV round-trip tests; defaults to valid 13-column fields. */
+    private fun csvTask(
+        id: String,
+        itemId: String = "item-$id",
+        title: String = "Task $id",
+        details: String? = null,
+        dueAtLocal: String? = "2026-12-18T09:00:00",
+        timeZone: String? = "America/New_York",
+        recurrence: String = "NONE",
+        recurrenceAnchor: String? = null,
+        isDone: Boolean = false,
+        createdAt: Long = 1702900000000L,
+        feb29Policy: String = "FEB_28",
+        updatedAt: Long = 1702900001000L,
+        completedAt: Long? = null
+    ) = TaskEntity(
+        id = id,
+        itemId = itemId,
+        title = title,
+        details = details,
+        dueAt = dueAtLocal?.let { RecurrenceEngine.localStringToMillis(it, timeZone) },
+        isDone = isDone,
+        createdAt = createdAt,
+        recurrence = recurrence,
+        timeZone = timeZone,
+        dueAtLocal = dueAtLocal,
+        recurrenceAnchor = recurrenceAnchor,
+        feb29Policy = feb29Policy,
+        updatedAt = updatedAt,
+        completedAt = completedAt
+    )
+
+    /** Assert all 13 CSV-relevant columns of [actual] equal those of [expected]. */
+    private fun assertTaskFieldsEqual(expected: TaskEntity, actual: TaskEntity, context: String) {
+        assertEquals("$context: id", expected.id, actual.id)
+        assertEquals("$context: itemId", expected.itemId, actual.itemId)
+        assertEquals("$context: title", expected.title, actual.title)
+        assertEquals("$context: details", expected.details, actual.details)
+        assertEquals("$context: dueAtLocal", expected.dueAtLocal, actual.dueAtLocal)
+        assertEquals("$context: timeZone", expected.timeZone, actual.timeZone)
+        assertEquals("$context: recurrence", expected.recurrence, actual.recurrence)
+        assertEquals("$context: recurrenceAnchor", expected.recurrenceAnchor, actual.recurrenceAnchor)
+        assertEquals("$context: isDone", expected.isDone, actual.isDone)
+        assertEquals("$context: createdAt", expected.createdAt, actual.createdAt)
+        assertEquals("$context: feb29Policy", expected.feb29Policy, actual.feb29Policy)
+        assertEquals("$context: updatedAt", expected.updatedAt, actual.updatedAt)
+        assertEquals("$context: completedAt", expected.completedAt, actual.completedAt)
+    }
+
+    @Test
+    fun `csv round-trip preserves multiline comma quote and unicode details`() {
+        val tasks = listOf(
+            // Embedded newlines (the real-export shape: quoted multiline notes)
+            csvTask("t-newline", details = "Line one\nLine two\nLine three"),
+            // Embedded commas
+            csvTask("t-comma", details = "Shopping: milk, eggs, bread"),
+            // Doubled quotes inside a quoted field
+            csvTask("t-quotes", details = "He said \"hello\", then left"),
+            // Newlines + commas + quotes together
+            csvTask(
+                "t-mixed",
+                details = "Step 1: \"mix A, B\"\nStep 2: add \"C, D\"\nDone."
+            ),
+            // Unicode + emoji
+            csvTask("t-unicode", details = "Réunion café 🎉 — mañana: ¡sección!"),
+            // CRLF inside a quoted field
+            csvTask("t-crlf", details = "Windows line\r\nsecond line"),
+            // Empty details (exports as an empty field -> null on parse)
+            csvTask("t-empty", details = null),
+            // Multiline details with a completed timestamp and recurrence
+            csvTask(
+                "t-recurring",
+                details = "Weekly notes:\n- done\n- todo \"really\"",
+                recurrence = "WEEKLY",
+                recurrenceAnchor = "2026-12-13T10:30:00",
+                isDone = true,
+                completedAt = 1702900004000L
+            )
+        )
+
+        val csv = TaskCsvFormat.export(tasks)
+        val parsed = TaskCsvFormat.parse(csv)
+        assertEquals(tasks.size, parsed.size)
+        for (i in tasks.indices) {
+            assertTaskFieldsEqual(tasks[i], parsed[i], "task ${tasks[i].id}")
+        }
+
+        // Trailing empty line must not create a spurious record or throw
+        val withTrailingNewline = TaskCsvFormat.export(tasks) + "\n"
+        val parsedTrailing = TaskCsvFormat.parse(withTrailingNewline)
+        assertEquals(tasks.size, parsedTrailing.size)
+        for (i in tasks.indices) {
+            assertTaskFieldsEqual(tasks[i], parsedTrailing[i], "trailing-newline task ${tasks[i].id}")
+        }
+    }
+
+    @Test
+    fun `csv literal fixture mirroring real export shape parses`() {
+        // Mirrors the app's own export: 13-column header, every data record's
+        // details field is a quoted multiline value with embedded newlines,
+        // commas and doubled quotes.
+        val csv =
+            "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt\n" +
+            "r9-1,item-1,First task,\"Multi-line notes\nwith a comma, and a \"\"quoted\"\" word\",2027-01-05T09:00:00,America/New_York,NONE,,false,1702900000000,FEB_28,1702900001000,\n" +
+            "r9-2,item-2,Second task,\"Another\nmultiline\nnote\",2027-02-29T10:30:00,Europe/Madrid,ANNUAL,2027-02-28T10:30:00,true,1702900000001,MAR_1,1702900002000,1702900003000\n" +
+            "r9-3,item-3,Third task,\"Unicode: café 🎉\nand a comma\",2027-03-10T08:00:00,America/New_York,NONE,,false,1702900000002,FEB_28,1702900004000,\n"
+
+        val tasks = TaskCsvFormat.parse(csv)
+        assertEquals(3, tasks.size)
+
+        val t1 = tasks[0]
+        assertEquals("r9-1", t1.id)
+        assertEquals("First task", t1.title)
+        assertEquals("Multi-line notes\nwith a comma, and a \"quoted\" word", t1.details)
+        assertEquals("2027-01-05T09:00:00", t1.dueAtLocal)
+        assertEquals("America/New_York", t1.timeZone)
+        assertEquals("NONE", t1.recurrence)
+        assertNull(t1.recurrenceAnchor)
+        assertFalse(t1.isDone)
+        assertEquals(1702900000000L, t1.createdAt)
+        assertEquals("FEB_28", t1.feb29Policy)
+        assertEquals(1702900001000L, t1.updatedAt)
+        assertNull(t1.completedAt)
+
+        val t2 = tasks[1]
+        assertEquals("r9-2", t2.id)
+        assertEquals("Second task", t2.title)
+        assertEquals("Another\nmultiline\nnote", t2.details)
+        assertEquals("Europe/Madrid", t2.timeZone)
+        assertEquals("ANNUAL", t2.recurrence)
+        assertEquals("2027-02-28T10:30:00", t2.recurrenceAnchor)
+        assertTrue(t2.isDone)
+        assertEquals("MAR_1", t2.feb29Policy)
+        assertEquals(1702900003000L, t2.completedAt)
+
+        val t3 = tasks[2]
+        assertEquals("r9-3", t3.id)
+        assertEquals("Third task", t3.title)
+        assertEquals("Unicode: café 🎉\nand a comma", t3.details)
+        assertEquals("NONE", t3.recurrence)
+        assertFalse(t3.isDone)
+        assertNull(t3.completedAt)
+    }
+
+    @Test
+    fun `csv malformed record after valid multiline record reports record index`() {
+        // Record 1 is a valid multiline record; record 2 has too few fields.
+        // The error must name record #1 (0-based data-record index), not a
+        // physical line, and must report the field count of the bad record.
+        val csv =
+            "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt\n" +
+            "good-1,item-1,Valid multiline,\"Line one\nline two, with \"\"quotes\"\"\",2027-01-05T09:00:00,America/New_York,NONE,,false,1702900000000,FEB_28,1702900001000,\n" +
+            "bad-2,item-2,Too few fields\n"
+
+        try {
+            TaskCsvFormat.parse(csv)
+            assertTrue("Expected ImportFormatException", false)
+        } catch (e: ImportFormatException) {
+            assertTrue(
+                "Expected record-index error, got: ${e.message}",
+                e.message!!.contains("Row #1 has 3 fields (expected 13)")
+            )
+        }
+        assertEquals(0, taskCount())
+
+        // Same shape but the bad record is the FIRST data record: row #0.
+        val csvFirstBad =
+            "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt\n" +
+            "bad-1,item-1,Only two fields\n"
+
+        try {
+            TaskCsvFormat.parse(csvFirstBad)
+            assertTrue("Expected ImportFormatException", false)
+        } catch (e: ImportFormatException) {
+            assertTrue(
+                "Expected record-index error, got: ${e.message}",
+                e.message!!.contains("Row #0 has 2 fields (expected 13)")
+            )
+        }
+        assertEquals(0, taskCount())
+    }
+
+    @Test
+    fun `csv legacy 8-column file with multiline field parses`() {
+        // Old 8-column header with a multiline title (unquoted would break
+        // physical-line parsing; quoted multiline is the regression shape).
+        val csv =
+            "id,title,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt\n" +
+            "legacy-1,\"Legacy task with\na multiline title\",2027-01-05T09:00:00,America/New_York,NONE,,false,1702900000000\n" +
+            "legacy-2,\"Second task\nwith \"\"quotes\"\"\",2027-02-10T10:00:00,Europe/Madrid,WEEKLY,2027-02-07T10:00:00,true,1702900000001\n"
+
+        val tasks = TaskCsvFormat.parse(csv)
+        assertEquals(2, tasks.size)
+
+        val t1 = tasks[0]
+        assertEquals("legacy-1", t1.id)
+        assertEquals("Legacy task with\na multiline title", t1.title)
+        assertEquals("2027-01-05T09:00:00", t1.dueAtLocal)
+        assertEquals("America/New_York", t1.timeZone)
+        assertEquals("NONE", t1.recurrence)
+        assertNull(t1.recurrenceAnchor)
+        assertFalse(t1.isDone)
+        assertEquals(1702900000000L, t1.createdAt)
+        // Legacy columns are synthesized: no details/policy/completedAt/itemId
+        assertNull(t1.details)
+        assertEquals("FEB_28", t1.feb29Policy)
+        assertNull(t1.completedAt)
+        assertTrue(t1.itemId!!.startsWith("csv-import-0-"))
+
+        val t2 = tasks[1]
+        assertEquals("legacy-2", t2.id)
+        assertEquals("Second task\nwith \"quotes\"", t2.title)
+        assertEquals("WEEKLY", t2.recurrence)
+        assertEquals("2027-02-07T10:00:00", t2.recurrenceAnchor)
+        assertTrue(t2.isDone)
     }
 
     // ---------- ICS format tests ----------
