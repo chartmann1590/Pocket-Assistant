@@ -89,3 +89,10 @@ Fix the alarm presentation when notifications are disabled: deliver the presenta
 - One push at end
 
 ## Progress Log
+- 21:42 Activity alarm design settled: dual registration in setAlarm() (funnel for all schedule/snooze/occurrence paths), dual cancel in cancel()
+- 21:44 AlarmPresentation.requiresActivityAlarm() pure function committed (29e82ce)
+- 21:46 AlarmScheduler: activityAlarmRequestCode (taskId.hashCode xor 0x411A0000), activityAlarmUri pocketalarm://activity/<taskId>, presentationRequiresActivityAlarm() = !notificationsEnabled || channelImportance NONE; setAlarm() registers activity alarm additionally; cancel() cancels both (29e82ce)
+- 21:47 Settings warning copy fixed EN+ES; 5 requiresActivityAlarm unit tests added (69716f0)
+- 21:49 AlarmActivityAlarmTest: 5 Robolectric ShadowAlarmManager tests, all green; committed (ece2d2c)
+- 21:50 GATE: ./gradlew testDebugUnitTest lintDebug assembleDebug --offline → BUILD SUCCESSFUL. 401 tests, 0 failures, 0 errors, 0 skipped (round 11 was 389, +12). APK built at app/build/outputs/apk/debug/app-debug.apk. Lint clean.
+- All checkboxes complete. Ready for single push.
