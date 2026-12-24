@@ -27,6 +27,19 @@ interface BulkStrings {
     fun listAnswerNoMatch(): String
     fun listAnswerItem(title: String, due: String, doneMarker: String): String
     fun listAnswerNoDate(): String
+
+    // Round 6c: Card frame strings
+    fun cardDefaultHeader(): String
+    fun cardConfirmOrIgnore(): String
+    fun cardConfirmApply(): String
+    fun cardAndMore(count: Int): String
+
+    // Round 6c: Feedback strings
+    fun feedbackDismissed(): String
+    fun feedbackCouldNotApplyBulk(): String
+    fun feedbackCouldNotApplyAction(): String
+    fun feedbackUndoMissing(): String
+    fun feedbackCouldNotUndoBulk(): String
 }
 
 /**
@@ -80,6 +93,35 @@ class ContextBulkStrings(private val context: Context) : BulkStrings {
 
     override fun listAnswerNoDate(): String =
         context.getString(R.string.bulk_list_answer_no_date)
+
+    // Round 6c: Card frame strings
+    override fun cardDefaultHeader(): String =
+        context.getString(R.string.bulk_card_default_header)
+
+    override fun cardConfirmOrIgnore(): String =
+        context.getString(R.string.bulk_confirm_or_ignore)
+
+    override fun cardConfirmApply(): String =
+        context.getString(R.string.bulk_confirm_apply)
+
+    override fun cardAndMore(count: Int): String =
+        context.getString(R.string.bulk_and_more, count)
+
+    // Round 6c: Feedback strings
+    override fun feedbackDismissed(): String =
+        context.getString(R.string.bulk_dismissed)
+
+    override fun feedbackCouldNotApplyBulk(): String =
+        context.getString(R.string.bulk_could_not_apply)
+
+    override fun feedbackCouldNotApplyAction(): String =
+        context.getString(R.string.bulk_could_not_apply_action)
+
+    override fun feedbackUndoMissing(): String =
+        context.getString(R.string.bulk_undo_missing)
+
+    override fun feedbackCouldNotUndoBulk(): String =
+        context.getString(R.string.bulk_could_not_undo)
 }
 
 /**
@@ -111,4 +153,17 @@ object EnglishBulkStrings : BulkStrings {
     override fun listAnswerItem(title: String, due: String, doneMarker: String): String =
         "• $title (due $due)$doneMarker"
     override fun listAnswerNoDate(): String = "no date"
+
+    // Round 6c: Card frame strings
+    override fun cardDefaultHeader(): String = "Here is what I would change:"
+    override fun cardConfirmOrIgnore(): String = "Confirm to apply, or ignore to discard."
+    override fun cardConfirmApply(): String = "Confirm to apply."
+    override fun cardAndMore(count: Int): String = "… and $count more."
+
+    // Round 6c: Feedback strings
+    override fun feedbackDismissed(): String = "Dismissed."
+    override fun feedbackCouldNotApplyBulk(): String = "Could not apply the bulk change."
+    override fun feedbackCouldNotApplyAction(): String = "Could not apply this action."
+    override fun feedbackUndoMissing(): String = "Undo data is missing or corrupt."
+    override fun feedbackCouldNotUndoBulk(): String = "Could not undo the bulk change."
 }
