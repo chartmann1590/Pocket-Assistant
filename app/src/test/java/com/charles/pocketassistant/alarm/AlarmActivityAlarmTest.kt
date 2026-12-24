@@ -240,8 +240,8 @@ class AlarmActivityAlarmTest {
         assertNotNull("Options bundle must not be null on API 34+", options)
 
         // Verify the bundle contains the BAL mode key with the correct value.
-        // ActivityOptions uses "android:pendingIntentCreatorBackgroundActivityStartMode" as the key.
-        val mode = options!!.getInt("android:pendingIntentCreatorBackgroundActivityStartMode", -1)
+        // ActivityOptions uses "android.activity.pendingIntentCreatorBackgroundActivityStartMode" as the key.
+        val mode = options!!.getInt("android.activity.pendingIntentCreatorBackgroundActivityStartMode", -1)
         assertEquals(
             "BAL mode must be MODE_BACKGROUND_ACTIVITY_START_ALLOWED",
             ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
