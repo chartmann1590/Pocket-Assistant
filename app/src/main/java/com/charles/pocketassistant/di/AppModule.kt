@@ -5,7 +5,12 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.work.WorkManager
+import com.charles.pocketassistant.BuildConfig
 import com.charles.pocketassistant.ai.parser.AiJsonParser
+import com.charles.pocketassistant.billing.BillingRepository
+import com.charles.pocketassistant.billing.EntitlementManager
+import com.charles.pocketassistant.billing.FakeBillingRepository
+import com.charles.pocketassistant.billing.PlayBillingRepository
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import com.charles.pocketassistant.data.db.PocketAssistantDatabase
 import com.charles.pocketassistant.data.db.dao.AiResultDao
@@ -126,6 +131,53 @@ object AppModule {
     @Provides fun provideChatMessageDao(db: PocketAssistantDatabase): ChatMessageDao = db.chatMessageDao()
 
     @Provides @Singleton fun provideSettingsStore(@ApplicationContext context: Context) = SettingsStore(context)
+
+    // --- Round 6: Play Billing (checklist F) ---
+    // Release builds bind PlayBillingRepository exclusively. FakeBillingRepository
+    // is provided ONLY in debug builds (BuildConfig guard below) so it can never
+    // ship enabled in release.
+    @Provides @Singleton
+    fun provideBillingRepository(
+        @ApplicationContext context: Context,
+    ): BillingRepository {
+        if (BuildConfig.DEBUG) {
+            return FakeBillingRepository()
+        }
+        val client = com.android.billingclient.api.BillingClient.newBuilder(context)
+            .setListener(
+                com.android.billingclient.api.PurchasesUpdatedListener { _, _ ->
+                    // Purchases are picked up by the next EntitlementManager
+                    // re-verify; the Premium screen refreshes after a purchase.
+                }
+            )
+            .enablePendingPurchases(
+                com.android.billingclient.api.PendingPurchasesParams.newBuilder()
+                    .enableOneTimeProducts()
+                    .enablePrepaidPlans()
+                    .build()
+            )
+            .enableAutoServiceReconnection()
+            .build()
+        client.startConnection(
+            object : com.android.billingclient.api.BillingClientStateListener {
+                override fun onBillingSetupFinished(billingResult: com.android.billingclient.api.BillingResult) {
+                    // Ready state is polled via BillingRepository.isReady.
+                }
+
+                override fun onBillingServiceDisconnected() {
+                    // Auto-reconnection is enabled; isReady() flips false until then.
+                }
+            }
+        )
+        return PlayBillingRepository(client)
+    }
+
+    @Provides @Singleton
+    fun provideEntitlementManager(
+        settingsStore: SettingsStore,
+        repository: BillingRepository,
+    ): EntitlementManager = EntitlementManager(settingsStore, repository)
+
     @Provides @Singleton fun provideParser() = AiJsonParser()
     @Provides
     @Singleton

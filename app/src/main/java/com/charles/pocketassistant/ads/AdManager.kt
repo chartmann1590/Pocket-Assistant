@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.util.Log
 import com.charles.pocketassistant.BuildConfig
+import com.charles.pocketassistant.billing.EntitlementManager
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
@@ -24,10 +25,12 @@ import kotlinx.coroutines.runBlocking
 @Singleton
 class AdManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsStore: SettingsStore
+    private val settingsStore: SettingsStore,
+    private val entitlementManager: EntitlementManager
 ) {
     companion object {
         private const val TAG = "AdManager"
+        private const val GATE_TAG = "AdGate"
     }
 
     val adsEnabled: Boolean = BuildConfig.ADS_ENABLED
@@ -51,17 +54,38 @@ class AdManager @Inject constructor(
         }
     }
 
-    /** Whether ads should currently be suppressed (user redeemed ad-free time). */
+    /**
+     * Whether ads should currently be suppressed: user redeemed ad-free time,
+     * or holds a premium entitlement (subscription or lifetime, active).
+     */
     fun isAdFree(): Boolean {
         if (!adsEnabled) return true
         val adFreeUntil = runBlocking { settingsStore.settings.first().adFreeUntil }
-        return System.currentTimeMillis() < adFreeUntil
+        if (System.currentTimeMillis() < adFreeUntil) {
+            Log.d(GATE_TAG, "isAdFree=true (reward/ad-free credit active)")
+            return true
+        }
+        val premium = runBlocking { entitlementManager.isEntitled() }
+        if (premium) {
+            Log.d(GATE_TAG, "isAdFree=true (premium entitlement active)")
+            return true
+        }
+        return false
     }
 
     // ── Interstitial ────────────────────────────────────────────────
 
     private fun loadInterstitial() {
-        if (!adsEnabled || isLoadingInterstitial || interstitialAd != null) return
+        if (!adsEnabled) {
+            Log.d(GATE_TAG, "Interstitial load skipped: ads disabled")
+            return
+        }
+        if (isAdFree()) {
+            Log.d(GATE_TAG, "Interstitial load SKIPPED: ad-free (interstitialAd cleared)")
+            interstitialAd = null
+            return
+        }
+        if (isLoadingInterstitial || interstitialAd != null) return
         isLoadingInterstitial = true
         InterstitialAd.load(
             context,
@@ -84,7 +108,10 @@ class AdManager @Inject constructor(
     }
 
     fun showInterstitial(activity: Activity): Boolean {
-        if (isAdFree()) return false
+        if (isAdFree()) {
+            Log.d(GATE_TAG, "Interstitial show SKIPPED: ad-free")
+            return false
+        }
         val ad = interstitialAd ?: return false
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
@@ -104,7 +131,17 @@ class AdManager @Inject constructor(
     // ── Rewarded ────────────────────────────────────────────────────
 
     fun loadRewarded() {
-        if (!adsEnabled || isLoadingRewarded || rewardedAd != null) return
+        if (!adsEnabled) {
+            Log.d(GATE_TAG, "Rewarded load skipped: ads disabled")
+            return
+        }
+        if (isAdFree()) {
+            Log.d(GATE_TAG, "Rewarded load SKIPPED: ad-free (rewardedAd cleared, rewardedReady=false)")
+            rewardedAd = null
+            _rewardedReady.value = false
+            return
+        }
+        if (isLoadingRewarded || rewardedAd != null) return
         isLoadingRewarded = true
         _rewardedReady.value = false
         RewardedAd.load(
@@ -134,6 +171,10 @@ class AdManager @Inject constructor(
      * Returns true if an ad was shown.
      */
     fun showRewarded(activity: Activity, onRewarded: () -> Unit): Boolean {
+        if (isAdFree()) {
+            Log.d(GATE_TAG, "Rewarded show SKIPPED: ad-free")
+            return false
+        }
         val ad = rewardedAd ?: return false
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {

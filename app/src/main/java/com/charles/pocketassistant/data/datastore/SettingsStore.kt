@@ -35,6 +35,15 @@ data class UserSettings(
     val localModelDownloadInProgress: Boolean = false,
     val rewardCredits: Int = 0,
     val adFreeUntil: Long = 0L,
+    // --- Round 6: premium entitlement (checklist F) ---
+    /** True when a premium_lifetime non-consumable purchase is owned (cached). */
+    val premiumLifetime: Boolean = false,
+    /** Cached subscription expiry (epoch millis); 0 = none. */
+    val premiumSubExpiry: Long = 0L,
+    /** Cached purchase token of the active subscription (for re-verify/ack). */
+    val premiumSubToken: String = "",
+    /** Last successful Play re-verification timestamp (epoch millis). */
+    val premiumLastVerify: Long = 0L,
     // --- Round 3: real alarms (checklist C) ---
     val alarmsEnabled: Boolean = true,
     val alarmSoundEnabled: Boolean = true,
@@ -74,6 +83,10 @@ class SettingsStore(private val context: Context) {
         val localModelDownloadInProgress = booleanPreferencesKey("localModelDownloadInProgress")
         val rewardCredits = intPreferencesKey("rewardCredits")
         val adFreeUntil = longPreferencesKey("adFreeUntil")
+        val premiumLifetime = booleanPreferencesKey("premiumLifetime")
+        val premiumSubExpiry = longPreferencesKey("premiumSubExpiry")
+        val premiumSubToken = stringPreferencesKey("premiumSubToken")
+        val premiumLastVerify = longPreferencesKey("premiumLastVerify")
         val alarmsEnabled = booleanPreferencesKey("alarmsEnabled")
         val alarmSoundEnabled = booleanPreferencesKey("alarmSoundEnabled")
         val alarmVibrateEnabled = booleanPreferencesKey("alarmVibrateEnabled")
@@ -101,6 +114,10 @@ class SettingsStore(private val context: Context) {
             localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
             rewardCredits = prefs[Keys.rewardCredits] ?: 0,
             adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+            premiumLifetime = prefs[Keys.premiumLifetime] ?: false,
+            premiumSubExpiry = prefs[Keys.premiumSubExpiry] ?: 0L,
+            premiumSubToken = prefs[Keys.premiumSubToken].orEmpty(),
+            premiumLastVerify = prefs[Keys.premiumLastVerify] ?: 0L,
             alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
             alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
             alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
@@ -130,6 +147,10 @@ class SettingsStore(private val context: Context) {
                 localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
                 rewardCredits = prefs[Keys.rewardCredits] ?: 0,
                 adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+                premiumLifetime = prefs[Keys.premiumLifetime] ?: false,
+                premiumSubExpiry = prefs[Keys.premiumSubExpiry] ?: 0L,
+                premiumSubToken = prefs[Keys.premiumSubToken].orEmpty(),
+                premiumLastVerify = prefs[Keys.premiumLastVerify] ?: 0L,
                 alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
                 alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
                 alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
@@ -155,6 +176,10 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.localModelDownloadInProgress] = next.localModelDownloadInProgress
             prefs[Keys.rewardCredits] = next.rewardCredits
             prefs[Keys.adFreeUntil] = next.adFreeUntil
+            prefs[Keys.premiumLifetime] = next.premiumLifetime
+            prefs[Keys.premiumSubExpiry] = next.premiumSubExpiry
+            prefs[Keys.premiumSubToken] = next.premiumSubToken
+            prefs[Keys.premiumLastVerify] = next.premiumLastVerify
             prefs[Keys.alarmsEnabled] = next.alarmsEnabled
             prefs[Keys.alarmSoundEnabled] = next.alarmSoundEnabled
             prefs[Keys.alarmVibrateEnabled] = next.alarmVibrateEnabled

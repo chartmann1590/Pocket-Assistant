@@ -19,6 +19,9 @@ val admobBannerId = localProps.getProperty("ADMOB_BANNER_ID", "")
 val admobInterstitialId = localProps.getProperty("ADMOB_INTERSTITIAL_ID", "")
 val admobRewardedId = localProps.getProperty("ADMOB_REWARDED_ID", "")
 val admobOpenAdId = localProps.getProperty("ADMOB_OPEN_AD_ID", "")
+// Debug-only fallback prices for the premium screen (local.properties only).
+// The release buildType below hard-overrides this to false.
+val billingDebugPrices = localProps.getProperty("BILLING_DEBUG_PRICES", "false").toBoolean()
 
 // Release signing — reads from keystore.properties at the repo root.
 // Create one by copying keystore.properties.template and filling in the
@@ -59,10 +62,22 @@ val ciVersionName = System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0"
 // serialization delegates. Gradle constraints only raise minimums and cannot
 // downgrade, so resolutionStrategy.force is the only mechanism that pins below
 // a transitively requested version.
+// Round-6b: billing-ktx 9.1.0's Gradle module metadata carries a
+// "consistent resolution" constraint pinning kotlin-stdlib to {strictly 2.2.10}
+// on the compile/runtime classpaths. That drags kotlin-stdlib 2.2.10 (class-file
+// metadata version 2.2.0) onto debugCompileClasspath, and kapt's javac then
+// reads 2.2.0 metadata through dagger-spi 2.52's shaded kotlinx-metadata reader
+// (cap: 2.1.0) -> "Provided Metadata instance has version 2.2.0". Hilt 2.61
+// fixes the reader but its Android Gradle plugin requires AGP >= 9.0.0 (project
+// is on AGP 8.13.2), so instead we force the whole Kotlin stdlib family back to
+// the project's 1.9.24. billing-ktx/billing only use stable stdlib APIs that
+// exist in 1.9.24, so the 1.9.24 runtime is sufficient.
 configurations.all {
     resolutionStrategy.force(
         "org.jetbrains.kotlinx:kotlinx-serialization-core:1.6.3",
-        "org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3"
+        "org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3",
+        "org.jetbrains.kotlin:kotlin-stdlib:1.9.24",
+        "org.jetbrains.kotlin:kotlin-stdlib-common:1.9.24"
     )
 }
 
@@ -85,6 +100,9 @@ android {
         buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
         buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
         buildConfigField("String", "ADMOB_OPEN_AD_ID", "\"$admobOpenAdId\"")
+        // Debug-only fallback prices for the premium screen. MUST be false in
+        // release: shipped UI may never show hardcoded prices (Play policy).
+        buildConfigField("boolean", "BILLING_DEBUG_PRICES", "$billingDebugPrices")
         manifestPlaceholders["admobAppId"] = if (adsEnabled && admobAppId.isNotBlank()) admobAppId else "ca-app-pub-3940256099942544~3347511713"
     }
 
@@ -116,6 +134,9 @@ android {
             buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-8382831211800454/9638856567\"")
             buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-8382831211800454/2887280805\"")
             buildConfigField("String", "ADMOB_OPEN_AD_ID", "\"ca-app-pub-8382831211800454/6355548601\"")
+            // Hardcoded fallback prices are a debug-only escape hatch and can
+            // NEVER ship in a release build.
+            buildConfigField("boolean", "BILLING_DEBUG_PRICES", "false")
             manifestPlaceholders["admobAppId"] = "ca-app-pub-8382831211800454~6392077823"
         }
     }
@@ -202,6 +223,7 @@ dependencies {
     implementation(libs.google.aicore)
     implementation(libs.google.gms.ads)
     implementation(libs.play.review.ktx)
+    implementation(libs.billing.ktx)
     // Round-4d: the vendored 0.8.0 classes jar AND the vendored 0.8.0 .so files were
     // both deleted. The jar was pure-JVM (no JNI), and the vendored .so files were
     // 0.8.0 (18,658,168/21,829,880 bytes) which do NOT match the 0.13.1 AAR's .so
