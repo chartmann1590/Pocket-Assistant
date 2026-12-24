@@ -162,23 +162,26 @@ class BulkTaskOpsTest {
 
     @Test
     fun parserRejectsBadVerbAndTrulyEmptyPlan() {
-        // 4c defect 7: an empty ops list with a non-blank reply is a legitimate
-        // "no match" answer from the model (e.g. "I couldn't find any overdue
-        // tasks"), and must be Valid so the reply is posted instead of a blind
-        // error. Only empty ops AND empty reply is Invalid.
+        // 4c defect 7: an empty ops list with a non-blank reply used to be a
+        // "no match" answer. Round 5c defect 2: a reply-only plan is NEVER a
+        // legitimate answer for a bulk-gated instruction — the model's free text
+        // can be a false claim ("Marcando las...") while zero ops are proposed.
+        // Empty ops now always resolve to Invalid(NO_OPS); the UI posts the
+        // localized nothing-changed line.
         assertTrue(BulkTaskPlanParser.parse("""{"ops":[]}""") is PlanResult.Invalid)
         assertTrue(BulkTaskPlanParser.parse("""{"ops":[{"verb":"launch_missiles"}]}""") is PlanResult.Invalid)
     }
 
     @Test
-    fun parserAcceptsEmptyOpsWithReplyAsNoMatchPlan() {
+    fun parserRejectsEmptyOpsWithReplyAsNoOps() {
+        // Round 5c defect 2: empty ops + non-blank reply must be Invalid(NO_OPS),
+        // never Valid — the reply alone can never stand as a false claim.
         val result = BulkTaskPlanParser.parse(
             """{"ops":[],"reply":"No overdue tasks found right now."}"""
         )
-        assertTrue("empty ops + reply must be a Valid no-match plan", result is PlanResult.Valid)
-        val valid = result as PlanResult.Valid
-        assertTrue(valid.plan.ops.isEmpty())
-        assertEquals("No overdue tasks found right now.", valid.plan.reply)
+        assertTrue("empty ops + reply must be Invalid(NO_OPS)", result is PlanResult.Invalid)
+        val invalid = result as PlanResult.Invalid
+        assertEquals(PlanReason.NO_OPS, invalid.code)
     }
 
     // ---- 2. selector resolution against the 222-task seed -------------------

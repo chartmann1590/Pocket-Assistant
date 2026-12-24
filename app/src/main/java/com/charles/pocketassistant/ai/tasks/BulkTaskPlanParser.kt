@@ -106,13 +106,19 @@ object BulkTaskPlanParser {
             // explanatory reply is a VALID no-match plan (the user gets the
             // model's honest answer), not an error. Empty ops with an empty
             // reply stays invalid (nothing usable at all).
-            if (plan.reply.isBlank()) {
-                return PlanResult.Invalid(
-                    PlanReason.NO_OPS,
-                    "The model proposed no operations. Nothing was changed."
-                )
-            }
-            return PlanResult.Valid(plan)
+            //
+            // Round 5c defect 2: a reply-only plan is NEVER a legitimate answer
+            // for a bulk-gated instruction. The model's free-text reply can be a
+            // false claim ("Marcando las..." = "marking them...") while ZERO
+            // ops are proposed — the user is told the change is happening when
+            // nothing was changed. Empty ops always resolve to Invalid(NO_OPS);
+            // the UI posts the localized nothing-changed line, never the model
+            // text alone. The list-read fallback in the ViewModel still answers
+            // genuine list reads from the DB before this path is reached.
+            return PlanResult.Invalid(
+                PlanReason.NO_OPS,
+                "The model proposed no operations. Nothing was changed."
+            )
         }
         if (plan.ops.size > MAX_OPS) {
             return PlanResult.Invalid(
