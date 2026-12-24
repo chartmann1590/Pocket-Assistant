@@ -342,32 +342,6 @@ object BulkTaskExecutor {
     }
 
     /**
-     * Round 6 Part 0: localized change lines via [strings]. The per-item
-     * content (titles, dates) stays as-is; the frames are localized.
-     */
-    fun localizedBuildChanges(
-        strings: BulkStrings,
-        verb: String,
-        op: BulkOp,
-        targets: List<TaskEntity>,
-        nowMillis: Long
-    ): List<String> {
-        val base = buildChanges(verb, op, targets, nowMillis)
-        return base.map { line ->
-            when (verb) {
-                "complete" -> strings.changeComplete(line.substringAfter(':').trim())
-                "reopen" -> strings.changeReopen(line.substringAfter(':').trim())
-                "delete" -> strings.changeDelete(line.substringAfter(':').trim())
-                "reschedule" -> line
-                "edit" -> line
-                "create" -> line
-                "list" -> line
-                else -> line
-            }
-        }
-    }
-
-    /**
      * Render a "list" answer FROM THE DB (the model may shape the selector only,
      * never the list content). Returns a plain-text list of real titles.
      */

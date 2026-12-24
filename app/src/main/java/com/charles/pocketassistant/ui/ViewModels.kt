@@ -1559,9 +1559,13 @@ class AssistantViewModel @Inject constructor(
         // Round 6 Part 0: Use localized summary if available
         val strings = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext)
         val summary = plan.ops.joinToString("; ") { op ->
-            // Try to get localized summary; fall back to existing summary
+            // Round 6 Part 0: localized frame for the resolved op. ResolvedOp is
+            // not a BulkOp, so rebuild the payload the localized summary reads
+            // (title for the "create" case) and let it fall back to the
+            // persisted English summary when blank.
+            val payload = com.charles.pocketassistant.ai.tasks.BulkOp(title = op.title)
             op.summary.ifBlank {
-                BulkTaskExecutor.localizedSummaryFor(strings, op.verb, op.targetIds.size, op)
+                BulkTaskExecutor.localizedSummaryFor(strings, op.verb, op.targetIds.size, payload)
             }
         }
         val planJson = assistantJson.encodeToString(
