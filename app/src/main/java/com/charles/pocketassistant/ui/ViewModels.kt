@@ -3092,7 +3092,16 @@ class PremiumViewModel @Inject constructor(
                     message = "",
                 )
             }.onFailure {
-                _state.value = _state.value.copy(busy = false, message = it.message ?: "")
+                // Round 8 fix: background query failure should NOT show "Purchase failed" message.
+                // Only user actions (purchase/restore) should surface error messages.
+                // Background query failure → only "Prices unavailable" state (no message).
+                _state.value = _state.value.copy(
+                    busy = false,
+                    message = "",
+                    productsLoaded = false,
+                    subscriptionPrice = "",
+                    lifetimePrice = ""
+                )
             }
         }
     }
