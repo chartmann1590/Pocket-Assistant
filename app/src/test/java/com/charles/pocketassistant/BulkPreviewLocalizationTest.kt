@@ -2,6 +2,7 @@ package com.charles.pocketassistant
 
 import com.charles.pocketassistant.ai.tasks.BulkTaskExecutor
 import com.charles.pocketassistant.ai.tasks.EnglishBulkStrings
+import com.charles.pocketassistant.ui.AssistantViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -104,7 +105,7 @@ class BulkPreviewLocalizationTest {
         assertTrue("Must contain English summary", card.startsWith(summary))
         assertTrue("Must contain English change line", card.contains("1. Complete: Feed cat"))
         assertTrue("Must contain English confirm", card.contains("Confirm to apply, or ignore to discard."))
-        assertFalse("Must not drop reply", card.contains("Marking 3"))
+        assertFalse("Must not contain reply text", card.contains("Marking 3"))
     }
 
     /**
