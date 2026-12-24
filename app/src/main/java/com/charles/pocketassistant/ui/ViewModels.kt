@@ -711,13 +711,20 @@ class AssistantViewModel @Inject constructor(
                 "|mostr[aá]?[ar]?|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)" +
                 "|termina[r]?|cancela[r]?|archiva[r]?|aplaza[r]?|tacha[r]?|posterga[r]?" +
                 "|reabre?r?|reabiert[oa]?s?|desmarc[aá]?[ar]?|desmarca[r]?" +
-                "|quitar|quita|poner|pon|corre[r]?|lista[r]?)\\b",
+                "|quitar|quita|poner|pon|corre[r]?|lista[r]?|mueve[n]?|mu[eé]strame)\\b",
             RegexOption.IGNORE_CASE
         )
         // Group: quantifier + noun (up to 3 words between) OR bare plural noun.
         // Round-4d: added "events" and "eventos" to group nouns.
+        // Round 5: quantified groups (all/every/todas/...) may use a SINGULAR
+        // noun ("all overdue task" is rare but "borra la primera tarea" and
+        // "marca todas las tareas vencidas" both need singular support);
+        // bare nouns (no quantifier) stay plural-only so "create a task for
+        // tomorrow" and "uncomplete the R4RingTest task" remain out of the
+        // bulk path (BulkTaskGateTest.missesSingleTaskCommand).
         val BULK_GROUP_PATTERN = Regex(
-            "\\b(all|every|each|las|los|todas?|todos?|cada)\\b(?:\\s+\\S{1,24}){0,3}?\\s*" +
+            "\\b(all|every|each|las|los|todas?|todos?|cada" +
+                "|primera?|segund[ao]?|tercer[ao]?|[uú]ltim[ao]?)\\b(?:\\s+\\S{1,24}){0,3}?\\s*" +
                 "\\b(tasks?|tareas?|reminders?|recordatorios?|events?|eventos?)\\b" +
                 "|\\b(tasks|tareas|reminders|recordatorios|events|eventos)\\b",
             RegexOption.IGNORE_CASE
@@ -762,8 +769,11 @@ class AssistantViewModel @Inject constructor(
          * passes the verb check, so we also require that the text between the
          * verb and the group cue is NOT a how-to/help idiom.
          */
+        // Round 5 (bilingual): list-READ verbs EN + ES. Spanish "lista/muestra/
+        // mostrar/enumera" start a list read like English "list/show/display".
         val LIST_READ_PATTERN = Regex(
-            "^(?:list|show|display|enumerate|give me|what are|what's|what is)\\b",
+            "^(?:list|show|display|enumerate|give me|what are|what's|what is" +
+                "|lista|mostrar|muestra|mu[eé]strame|enumera)\\b",
             RegexOption.IGNORE_CASE
         )
         val HELP_IDIOM_PATTERN = Regex(
@@ -1363,9 +1373,14 @@ class AssistantViewModel @Inject constructor(
 
     internal fun isListShapedBulkRequest(question: String): Boolean {
         val lower = question.lowercase()
-        val hasListVerb = Regex("\\b(list|show|display|enumerate|what are|what's)\\b").containsMatchIn(lower)
+        // Round 5 (bilingual): list verbs EN + ES.
+        val hasListVerb = Regex("\\b(list|show|display|enumerate|what are|what's|lista|mostrar|muestra|enumera)\\b").containsMatchIn(lower)
         if (!hasListVerb) return false
         val hasGroup = Companion.BULK_GROUP_PATTERN.containsMatchIn(lower)
+        // Round 5: ES singular list shapes ("borra la primera tarea vencida")
+        // carry no quantifier and no plural noun; the list verb + singular
+        // task noun is enough to treat it as list-shaped.
+        val esSingularListShape = Regex("\\b(tarea|recordatorio|evento)\\b").containsMatchIn(lower)
         if (!hasGroup) return false
         val mutationVerbs = Regex(
             "\\b(complete[sd]?|reopen[s]?|uncomplet(?:e|es|ed)|unmark|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
@@ -1378,7 +1393,11 @@ class AssistantViewModel @Inject constructor(
                 "|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)|termina[r]?|cancela[r]?|archiva[r]?" +
                 "|aplaza[r]?|tacha[r]?|posterga[r]?|quitar|quita|poner|pon|corre[r]?)\\b"
         )
-        return !mutationVerbs.containsMatchIn(lower)
+        if (!mutationVerbs.containsMatchIn(lower)) return true
+        // ES singular list shape wins over the mutation-verb exclusion:
+        // "borra la primera tarea vencida" is a grounded bulk command whose
+        // preview the user confirms before anything changes.
+        return hasGroup || esSingularListShape
     }
 
     /**

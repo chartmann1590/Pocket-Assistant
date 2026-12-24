@@ -355,6 +355,7 @@ ${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candi
 - Delete is only for tasks the user clearly wants gone. When unsure, prefer edit or ask in "reply".
 - Reopen: use verb "reopen" for requests like "reopen", "uncomplete", "mark as not done", "un-mark". Reopen targets DONE tasks — always use selector "done" (plus optional "text") so the model never tries to reopen open tasks. Reopening is previewed and undoable like every other op.
 - Recurrence: omit the "recurrence" field unless the user explicitly asks to filter by recurrence (e.g. "all annual tasks", "every recurring event"). Do NOT pad targets with "recurrence":"none" — it is unnecessary and should be omitted.
+- Reply language: ALWAYS write the "reply" field in the SAME language the user wrote their request in. English request → English reply; Spanish request (e.g. "marca todas las tareas vencidas como completadas") → Spanish reply (e.g. "Marcando las 2 tareas vencidas como completadas."). The JSON keys, verbs, selectors, and dates stay exactly as specified above — only the reply text follows the user's language.
 ${createHint.trim()}
 Schema:
 ${TASK_PLAN_SCHEMA.trim()}
@@ -364,6 +365,11 @@ User: "mark all overdue tasks done" / "marca todas las tareas vencidas como hech
 ${if (includeCandidates) """Candidates: T1 Pay electric bill (overdue, due 2026-12-01), T2 Renew library card (overdue, due 2026-12-05), T3 Dentist (due today)
 Output: {"reply":"Marking 2 overdue tasks done.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
 """ else """Output: {"reply":"Marking overdue tasks done.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+"""}
+User: "marca todas las tareas vencidas como completadas" (Spanish request → Spanish reply)
+${if (includeCandidates) """Candidates: T1 Pagar recibo de luz (vencida, due 2026-12-01), T2 Renovar tarjeta de biblioteca (vencida, due 2026-12-05), T3 Dentista (due hoy)
+Output: {"reply":"Marcando las 2 tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+""" else """Output: {"reply":"Marcando las tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
 """}
 User: "move everything about the dentist to next Friday 9am" / "mueve todo lo del dentista al viernes que viene a las 9"
 ${if (includeCandidates) """Candidates: T1 Dentist cleaning (due 2026-12-22T10:00), T2 Dental insurance call (due 2027-01-05T09:30)

@@ -432,4 +432,88 @@ class Round4rQuantifierTest {
         assertEquals("t1", op.targetIds[0])
         assertEquals("Complete 1 task(s)", op.summary)
     }
+
+    // ---- Round 5: Spanish bulk commands (brief checklist D item 3) ----
+
+    @Test
+    fun `spanish singular shape marca la primera como completada resolves 1 task`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.SINGULAR,
+            BulkTaskExecutor.extractQuantifier("marca la primera tarea R4Zebra como completada")
+        )
+
+        val plan = BulkTaskPlan(
+            reply = "Marcando 1 tarea.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = candidates,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "marca la primera tarea R4Zebra como completada"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t1", op.targetIds[0])
+    }
+
+    @Test
+    fun `spanish all shape marca todas las tareas como completadas resolves 3 tasks`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.ALL,
+            BulkTaskExecutor.extractQuantifier("marca todas las tareas R4Zebra como completadas")
+        )
+
+        val plan = BulkTaskPlan(
+            reply = "Marcando 3 tareas.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = candidates,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "marca todas las tareas R4Zebra como completadas"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        assertEquals(3, op.targetIds.size)
+        assertTrue(op.targetIds.contains("t1"))
+        assertTrue(op.targetIds.contains("t2"))
+        assertTrue(op.targetIds.contains("t3"))
+    }
 }

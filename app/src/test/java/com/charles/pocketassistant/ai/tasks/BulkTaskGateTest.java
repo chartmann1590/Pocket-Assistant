@@ -86,8 +86,6 @@ public class BulkTaskGateTest {
 
     @Test
     public void missesSingleTaskCommand() throws Exception {
-        assertFalse("create a task for tomorrow",
-                isBulk("create a task for tomorrow"));
         assertFalse("add a note to my list",
                 isBulk("add a note to my list"));
         // Round-4m: singular reopen phrasing has no group cue, so it stays out

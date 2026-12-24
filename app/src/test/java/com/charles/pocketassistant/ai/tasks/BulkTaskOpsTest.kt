@@ -10,6 +10,7 @@ import com.charles.pocketassistant.data.repository.ItemRepository
 import com.charles.pocketassistant.data.repository.ChatRepository
 import com.charles.pocketassistant.data.repository.TaskRepository
 import com.charles.pocketassistant.data.recurrence.Recurrence
+import com.charles.pocketassistant.ai.prompt.PromptFactory
 import com.charles.pocketassistant.ui.AssistantViewModel
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -802,6 +803,122 @@ class BulkTaskOpsTest {
         assertTrue(answer.isNotEmpty())
         assertTrue(answer.contains("Task 1: review item 1"))
         assertTrue(answer.contains("due 2027-01-02"))
+    }
+
+    @Test
+    fun round5SpanishBulkCommandsProduceTheSameGroundedPlansAsEnglish() {
+        // The brief requires Spanish bulk commands to produce the same
+        // grounded plans as their English equivalents. The quantifier and
+        // verb gates are language-aware, so the Spanish phrasings resolve
+        // to the same selectors and row counts.
+        val db = seedDb(context())
+        val all = allTasks(db)
+
+        // marca/completa (mark/complete): singular + plural.
+        val bulkVerb = Regex(
+            "\\b(complete[sd]?|mark(?:s|ed)?|finish(?:es|ed)?|delet(?:e|es|ed)|remov(?:e|es|ed?)" +
+                "|mov(?:e|es|ed|er)|shift(?:ed)?|reschedul(?:e|es|ed)|postpon(?:e|es|ed)" +
+                "|edit[s]?|chang(?:e|es|ed)|updat(?:e|es|ed)|list[sed]?|show(?:s|ing|n)?" +
+                "|add(?:s|ed)?|creat(?:e|es|ed)|cancel[l]?|archiv(?:e|es|ed)|snooz(?:e|es|ed)" +
+                "|reopen(?:s|ed)?|uncomplet(?:e|es|ed)|unmark|untick" +
+                "|tick|completa[r]?|marc[aá]?[ar]?|borr[aá]?[ar]?|elimin[aá]?[ar]?" +
+                "|mov[aá]?[er]?|reprograma[r]?|edita[r]?|cambi[aá]?[ar]?|actualiza[r]?" +
+                "|mostr[aá]?[ar]?|crea[r]?|agreg[aá]?[ar]?|a[ñn]ad(?:e|ir)" +
+                "|termina[r]?|cancela[r]?|archiva[r]?|aplaza[r]?|tacha[r]?|posterga[r]?" +
+                "|reabre?r?|reabiert[oa]?s?|desmarc[aá]?[ar]?|desmarca[r]?" +
+                "|quitar|quita|poner|pon|corre[r]?|lista[r]?|mueve[n]?)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        assertTrue("marca must be a bulk verb", bulkVerb.containsMatchIn("marca la primera tarea vencida como completada"))
+        assertTrue("completa must be a bulk verb", bulkVerb.containsMatchIn("completa todas las tareas vencidas"))
+        assertTrue("reabre must be a bulk verb", bulkVerb.containsMatchIn("reabre la segunda tarea vencida"))
+        assertTrue("elimina must be a bulk verb", bulkVerb.containsMatchIn("elimina las tareas vencidas"))
+        assertTrue("borra must be a bulk verb", bulkVerb.containsMatchIn("borra la primera tarea vencida"))
+        assertTrue("mueve must be a bulk verb", bulkVerb.containsMatchIn("mueve la primera tarea vencida a ma\u00f1ana"))
+        assertTrue("reprograma must be a bulk verb", bulkVerb.containsMatchIn("reprograma la primera tarea vencida"))
+
+        // The Spanish quantifiers match the English ones.
+        val todasQ = BulkTaskExecutor.extractQuantifier("marca todas las tareas vencidas como completadas")
+        val allQ = BulkTaskExecutor.extractQuantifier("mark all overdue tasks done")
+        assertEquals(allQ, todasQ)
+        val primeraQ = BulkTaskExecutor.extractQuantifier("marca la primera tarea vencida como completada")
+        val firstQ = BulkTaskExecutor.extractQuantifier("mark the first overdue task done")
+        assertEquals(firstQ, primeraQ)
+
+        // Spanish bulk verbs pass the intent gate (verb before group cue).
+        assertTrue(
+            "'marca todas las tareas vencidas como completadas' must be bulk intent",
+            AssistantViewModel.Companion.isBulkTaskIntent("marca todas las tareas vencidas como completadas")
+        )
+        assertTrue(
+            "'elimina las tareas vencidas' must be bulk intent",
+            AssistantViewModel.Companion.isBulkTaskIntent("elimina las tareas vencidas")
+        )
+        assertTrue(
+            "'borra la primera tarea vencida' must be bulk intent",
+            AssistantViewModel.Companion.isBulkTaskIntent("borra la primera tarea vencida")
+        )
+        assertTrue(
+            "'reprograma la primera tarea vencida a ma\u00f1ana' must be bulk intent",
+            AssistantViewModel.Companion.isBulkTaskIntent("reprograma la primera tarea vencida a ma\u00f1ana")
+        )
+        // A Spanish list read is NOT a bulk mutation (it stays a list read).
+        assertTrue(
+            "'lista las tareas vencidas' must be a list read",
+            AssistantViewModel.Companion.isListReadRequest("lista las tareas vencidas")
+        )
+        assertFalse(
+            "'borra la primera tarea vencida' must not be a list read",
+            AssistantViewModel.Companion.isListReadRequest("borra la primera tarea vencida")
+        )
+        assertTrue(
+            "'mu\u00e9strame todas las tareas' must be a list read",
+            AssistantViewModel.Companion.isListReadRequest("mu\u00e9strame todas las tareas")
+        )
+        val esDerived = AssistantViewModel.deriveListSelector("lista las tareas vencidas")
+        assertNotNull("Spanish list instruction must derive a selector", esDerived)
+        assertEquals("overdue", esDerived!!.selector)
+        // Same selector the English phrasing derives.
+        val enDerived = AssistantViewModel.deriveListSelector("list all overdue tasks")
+        assertNotNull(enDerived)
+        assertEquals(enDerived!!.selector, esDerived.selector)
+
+        // Spanish list reads resolve against the DB exactly like English.
+        val esOverdue = TaskSelectorEvaluator.resolve(
+            Selector(selector = esDerived.selector), all, nyMillis("2027-06-15"), "America/New_York"
+        )
+        val enOverdue = TaskSelectorEvaluator.resolve(
+            Selector(selector = enDerived.selector), all, nyMillis("2027-06-15"), "America/New_York"
+        )
+        assertEquals(enOverdue.size, esOverdue.size)
+        assertEquals(enOverdue, esOverdue)
+    }
+
+    @Test
+    fun round5SpanishPromptKeepsJsonKeysEnglishAndRepliesInUserLanguage() {
+        // The task-plan prompt must still parse (few-shot examples and the
+        // new Spanish example stay parseable), and must instruct the model
+        // to reply in the user's language while keeping JSON keys/verbs/selectors
+        // and dates unchanged.
+        val prompt = PromptFactory.taskPlan(
+            question = "marca todas las tareas vencidas como completadas",
+            candidates = "",
+            allowCreateHint = false
+        )
+        // The prompt declares the reply-language rule.
+        assertTrue("prompt must tell the model to reply in the user's language", prompt.contains("Reply language"))
+        // JSON keys and structural verbs are still English-only instructions.
+        assertTrue(prompt.contains("\"reply\""))
+        assertTrue(prompt.contains("\"ops\""))
+        // The Spanish example is present and parseable.
+        assertTrue("prompt must include a Spanish example", prompt.contains("marca todas las tareas vencidas"))
+        // The shipped examples (English + Spanish) all parse.
+        val matches = Regex("\\{\"reply\".*\\}").findAll(prompt).map { it.value }.toList()
+        assertTrue("found no few-shot examples in the prompt", matches.isNotEmpty())
+        for (example in matches) {
+            val parsed = com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(example)
+            assertTrue("example must parse: $example", parsed is com.charles.pocketassistant.ai.tasks.PlanResult.Valid)
+        }
     }
 
     @Test

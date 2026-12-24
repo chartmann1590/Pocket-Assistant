@@ -306,51 +306,64 @@ object BulkTaskExecutor {
         }
 
     /**
-     * Extract the fragment from an "all <fragment>" instruction.
+     * Extract the fragment from an "all <fragment>" instruction (EN) or
+     * "todas/todos/cada <fragment>" instruction (ES).
      *
      * Examples:
      *   "mark all R4Zebra tasks done" -> "R4Zebra"
      *   "delete all overdue tasks" -> "overdue"
      *   "complete all tasks" -> null (no fragment to match)
+     *   "marca todas las tareas R4Zebra como completadas" -> "R4Zebra"
+     *   "elimina todos los recordatorios vencidos" -> "vencidos"
      *
-     * Returns null if the instruction doesn't contain "all" or has no meaningful fragment.
+     * Returns null if the instruction has no "all"-shaped quantifier or no
+     * meaningful fragment after it.
      */
     private fun extractAllFragment(instruction: String): String? {
         val trimmed = instruction.trim()
-        
-        // Find "all" anywhere in the instruction (case-insensitive, word boundary)
-        val allIndex = trimmed.indexOf("all ")
-        if (allIndex == -1) return null
-        
-        // Extract everything after "all " up to the next verb or end of string.
-        // Common patterns: "all X tasks", "all X", "all X done", "all X deleted"
-        val afterAll = trimmed.substring(allIndex + 4).trim()
-        if (afterAll.isEmpty()) return null
-        
+
+        // Round 5 (bilingual): find the "all" marker — English "all" or Spanish
+        // "todas/todos/cada" — anywhere in the instruction (case-insensitive,
+        // word boundary). Whole-word match so "finally"/"Allstate" never trigger.
+        val marker = Regex("""\b(all|tod[oa]s?|cada)\b""", RegexOption.IGNORE_CASE)
+            .find(trimmed) ?: return null
+        val afterMarker = trimmed.substring(marker.range.last + 1).trim()
+        if (afterMarker.isEmpty()) return null
+
         // Remove trailing verbs like "done", "tasks", "deleted", etc.
+        // Common patterns: "all X tasks", "all X", "all X done", "all X deleted";
+        // ES: "todas las X", "todos los X", "cada X".
+        val stopWords = setOf(
+            // English
+            "done", "deleted", "completed", "tasks", "task", "resolved",
+            // Spanish
+            "como", "hechas", "hecho", "hecha", "hechos", "completadas",
+            "completado", "completada", "completados", "eliminadas",
+            "eliminados", "tarea", "tareas", "recordatorio", "recordatorios"
+        )
         val fragments = mutableListOf<String>()
         var current = StringBuilder()
         var i = 0
-        
-        while (i < afterAll.length) {
-            val word = afterAll.substring(i).takeWhile { !it.isWhitespace() }
-            val lower = word.lowercase()
-            
+
+        while (i < afterMarker.length) {
+            val word = afterMarker.substring(i).takeWhile { !it.isWhitespace() }
+            val lower = word.lowercase().trim(',', '.', ';', ':', '!', '¿', '¡', '(', ')')
+
             // Stop at common verb boundaries
-            if (lower in setOf("done", "deleted", "completed", "tasks", "task", "resolved")) {
+            if (lower in stopWords) {
                 if (current.isNotEmpty()) {
                     fragments.add(current.toString())
                     current = StringBuilder()
                 }
                 break
             }
-            
+
             current.append(word).append(" ")
             i += word.length + 1
         }
-        
+
         if (current.isNotEmpty()) fragments.add(current.toString())
-        
+
         // Return the first meaningful fragment (usually the task name/pattern)
         return fragments.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
     }
