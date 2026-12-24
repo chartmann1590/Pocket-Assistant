@@ -48,7 +48,7 @@ Architecture (all in new `billing/` package):
 
 ## Round 6b retry (Part 1 billing) — session notes
 - 10:50 — Session start. Read round-6.md, git state. Uncommitted tree preserved: build.gradle.kts/libs.versions.toml (billing 9.1.0 + BILLING_DEBUG_PRICES), AdManager/AppOpenAdManager partial gating (needs EntitlementManager ctor param added), SettingsStore premium cache fields. NO billing/ or ui/billing/ yet.
-- Plan: (1) billing/ package: Entitlement.kt pure domain, BillingRepository iface + PlayBillingRepository + FakeBillingRepository, EntitlementManager; (2) wire AdManager ctor; (3) ui/billing/PremiumScreen + route + Settings entry + RewardsScreen entitled copy; (4) strings EN+ES; (5) tests EntitlementTest/BillingRestoreTest/AdGateTest; (6) gate; (7) device steps + honest caveats; (8) push once.
+- Plan: (1) billing/ package: Entitlement.kt pure domain, BillingRepository iface + PlayBillingRepository + FakeBillingRepository, EntitlementManager; (2) wire AdManager ctor; (3) ui/billing/PremiumScreen + route + Settings entry + RewardsScreen entitled copy + strings; (4) strings EN+ES; (5) tests EntitlementTest/BillingRestoreTest/AdGateTest; (6) gate; (7) device steps + honest caveats; (8) push once.
 
 ## Round 6b retry — kapt fix (2026-12-24)
 - Root cause confirmed: billing-ktx 9.1.0 POM declares kotlin-stdlib 2.2.10 (metadata 2.2.0); debugCompileClasspath resolved 2.2.10; kapt's javac reads that metadata via dagger-spi 2.52's shaded kotlinx-metadata reader (cap 2.1.0) -> "Provided Metadata instance has version 2.2.0".
@@ -60,9 +60,43 @@ Architecture (all in new `billing/` package):
 
 ## Round 6b retry — billing package creation (2026-12-24)
 - 11:05 — Writing billing/Entitlement.kt (pure domain, no Android deps): EntitlementKind enum, EntitlementInput, EntitlementDecision, EntitlementRules.evaluate (precedence held→LIFETIME→SUBSCRIBER→EXPIRED_GRACE→CREDITS→NONE), PurchaseInfo + PurchaseMapper.mapPurchases pure fn.
-- Then: BillingRepository.kt (iface + PlayBillingRepository on confirmed 9.1.0 API + FakeBillingRepository), EntitlementManager.kt (DataStore cache via SettingsStore premium fields, StateFlow, re-verify when stale), AdManager ctor param, DI in AppModule.
+- Then: BillingRepository.kt (iface + PlayBillingRepository on confirmed 9.1.0 API + FakeBillingRepository), EntitlementManager.kt (DataStore cache via SettingsStore premium fields, StateFlow, refreshIfNeeded when stale), AdManager ctor param, DI in AppModule.
 - 11:30 — billing/ package DONE: Entitlement.kt (pure domain: EntitlementKind/EntitlementInput/EntitlementDecision/EntitlementRules.evaluate with precedence HELD>LIFETIME>SUBSCRIBER>EXPIRED_GRACE>CREDITS>NONE, grace 3d, re-verify 24h), BillingRepository.kt (iface + PlayBillingRepository on billing 9.1.0 ktx suspend API + FakeBillingRepository debug-only + PurchaseMapper/BillingPeriodParser pure), EntitlementManager.kt (SettingsStore cache via premium* fields, StateFlow, refreshIfNeeded when stale, acknowledgePending, mutex).
 - 11:32 — AdManager ctor now takes EntitlementManager (3rd param). DI: AppModule provides BillingRepository (FakeBillingRepository ONLY when BuildConfig.DEBUG; release binds PlayBillingRepository with enablePendingPurchases+auto-reconnect) + EntitlementManager.
 - Verified: `./gradlew :app:compileDebugKotlin --offline` PASSES (kapt included via compile chain). API details re-confirmed via javap on billing 9.1.0 AAR: queryPurchasesAsync is the ktx name; PurchasesResult.getBillingResult/getPurchasesList; ProductDetails.getSubscriptionOfferDetails().firstOrNull().offerToken/pricingPhases.pricingPhaseList.firstOrNull().formattedPrice/billingPeriod; one-time getOneTimePurchaseOfferDetails().formattedPrice; Purchase has NO productDetails getter (so expiry derived from purchaseTime + 30d fallback, self-heals on re-verify).
 - Next: commit this chunk, then PremiumScreen + route + Settings entry + RewardsScreen entitled copy + strings, then tests, then gate.
 - 11:40 — UI session start. AppNav: added composable("premium") route + import. SettingsScreen: premium section after Appearance (SettingsSection pattern). ViewModels: PremiumViewModel (products via repo, prices ONLY from ProductOffer.formattedPrice, purchase/restore flows, entitlement snapshot). PremiumScreen.kt (ui/billing): status card, subscription card (price+period+auto-renew+cancel copy), lifetime card, restore row, subscriber->lifetime cancel notice. Strings EN+ES.
+- Next: commit UI chunk, then tests (EntitlementTest/BillingRestoreTest/AdGateTest), then gate, then device steps + honest caveats, then push once.
+
+## Round 6b retry — UI + tests + gate (2026-12-24)
+- 11:55 — UI chunk committed (b05895b): PremiumScreen, premium route, Settings entry, RewardsScreen entitled copy, EN+ES strings, _progress/round-6.md.
+- 12:20 — Test fixes: EntitlementTest (FakePurchase subclass over the 6 getters — avoids GMS singleton NPE in Purchase(pkg,json) ctor on plain JVM; BillingPeriodParser returns SECONDS not millis, corrected expectations; P1Y2M = 425 days not 395; line-240 day-unit assertion fixed). BillingRestoreTest: @Before resetPremiumCache() (DataStore preferencesDataStore is a per-context singleton; without it, cached premium state leaks between tests).
+- 12:40 — AdGate.kt created: pure `AdGate.suppressAds(adsEnabled, adFreeUntilMillis, premiumEntitled, nowMillis): Boolean` — precedence: ads disabled → suppress; credit window open → suppress; premium entitled → suppress; else show. AdManager.isAdFree() delegates to it after the `!adsEnabled` early-return; GATE_TAG log lines preserved. AdGateTest.kt: 7 pure matrix tests + 4 Robolectric integration tests (debug short-circuit, entitled rewarded load blocked, entitled showInterstitial blocked, free showRewarded allowed).
+- 12:50 — `./gradlew :app:testDebugUnitTest --offline` → BUILD SUCCESSFUL, 367 tests, 0 failures. StringParityTest green. Committed 2a468e4 (tests + AdGate + AdManager refactor + ES strings).
+- 13:00 — Full gate kicked off: `./gradlew testDebugUnitTest testDebugBridgeContract lintDebug assembleDebug --offline` (background).
+- Tracked-junk check: `git ls-files | grep -E '\.bak-|\.litertlm-0\.21\.0|_progress/extract-|apply_misc_strings'` → 0 matches. Untracked scratch files remain on disk, NOT committed (correct).
+
+## Honest caveats (what cannot be proven offline — FINAL)
+- Purchase flow NOT device-proven. No Play Console products exist yet (Charles creates `ad_free_monthly` + `premium_lifetime`); billing 9.1.0 API surface was mapped via javap on the AAR, and all repository logic is unit-tested against fakes, but no real purchase, no real ProductDetails price, no real token verification was ever executed.
+- Server-side receipt verification (Google Play Developer API) is intentionally out of scope: ownership is judged from BillingClient purchase records + acknowledged flag. A determined client could spoof locally; acceptable for this round's ad-free gate, reported honestly.
+- Subscription expiry uses purchaseTime + 30-day fallback because Purchase has no productDetails getter in billing 9.1.0; it self-heals on re-verify once Play returns details. For a yearly product this fallback would be wrong until re-verify — only monthly product exists this round, so impact is nil today.
+- Entitlement "held" state is derived at verify time from `purchase.suspended` only; it is not persisted, so a hold that ends while the app is closed is only noticed at the next re-verify (max 24h stale window by design).
+- `testDebugBridgeContract` requires JDK >= 25 (LiteRtLmBridgeContractTest); the daemon runs JDK 17 and that task is skipped when unavailable — same as before this round, not a regression.
+- Debug build has `ADS_ENABLED=false` (not in local.properties; defaults false) so `AdManager.isAdFree()` short-circuits to true before premium checks. The full gating matrix (including free-user-keeps-ads) is therefore proven by the pure `AdGate` unit tests, not by a debug device run.
+
+## Sakura device steps (written for Charles) — run ONLY after Play Console products exist
+Part 0 (can run now, no Play needed):
+1. Set device locale to Español.
+2. Say "marca todas las tareas R4Zebra como completadas".
+3. Expect: whole bulk card in Spanish (summary + numbered lines + confirm line).
+4. Tap Apply → expect "Aplicado …" feedback line + "Deshacer" button.
+5. Tap "Deshacer" → expect tasks back to baseline in DB (check via app list view).
+Part 1 billing (needs products created in Play Console + license tester account added):
+1. Add Sakura's Google account as license tester in Play Console.
+2. Install release build (assembleDebug is NOT sufficient for real billing; use a signed release or internal-test build).
+3. Settings → Premium: expect both product cards with REAL localized prices (never the debug fallback; verify no "$1.99" hardcoded string appears if the Play price differs).
+4. Buy `ad_free_monthly` with license tester → expect: status becomes subscriber, banner/interstitial/app-open ads stop loading (logcat TAG AdGate shows skip lines), Rewards screen shows entitled copy, watch-ad button disabled.
+5. While subscriber, buy `premium_lifetime` → expect: plain EN+ES copy telling user to cancel the subscription in Play (no double-charge claim), lifetime status shown.
+6. Settings → Premium → Restore purchases → expect both products restored without re-prompting.
+7. Kill app, reopen → expect entitled state persists (DataStore cache) and ads stay suppressed.
+8. (Optional) Refund via Play → after re-verify (max 24h or on app restart with stale cache), ads may return — expect honest copy, no crash.
