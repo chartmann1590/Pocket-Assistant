@@ -170,18 +170,27 @@ class PlayBillingRepository(
     override val isReady: Boolean get() = client.isReady
 
     override suspend fun queryProducts(): List<ProductOffer> {
+        // Round 8 fix: split into two separate queries because BillingClient
+        // requires all products in one queryProductDetails call to have the same type.
+        // Partial success: if one fails, return the other.
+        val subsOffers = queryProductDetailsForType(BillingClient.ProductType.SUBS, Products.SUBSCRIPTION)
+        val inappOffers = queryProductDetailsForType(BillingClient.ProductType.INAPP, Products.LIFETIME)
+        return subsOffers + inappOffers
+    }
+
+    /** Queries product details for a single product type, returns empty list on failure. */
+    private suspend fun queryProductDetailsForType(
+        productType: String,
+        productId: String,
+    ): List<ProductOffer> {
         val result = client.queryProductDetails(
             QueryProductDetailsParams.newBuilder()
                 .setProductList(
                     listOf(
                         QueryProductDetailsParams.Product.newBuilder()
-                            .setProductId(Products.SUBSCRIPTION)
-                            .setProductType(BillingClient.ProductType.SUBS)
-                            .build(),
-                        QueryProductDetailsParams.Product.newBuilder()
-                            .setProductId(Products.LIFETIME)
-                            .setProductType(BillingClient.ProductType.INAPP)
-                            .build(),
+                            .setProductId(productId)
+                            .setProductType(productType)
+                            .build()
                     )
                 )
                 .build()
