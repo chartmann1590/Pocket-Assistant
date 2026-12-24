@@ -57,20 +57,26 @@ class AdManager @Inject constructor(
     /**
      * Whether ads should currently be suppressed: user redeemed ad-free time,
      * or holds a premium entitlement (subscription or lifetime, active).
+     * Delegates to the pure [AdGate.suppressAds] decision function.
      */
     fun isAdFree(): Boolean {
         if (!adsEnabled) return true
         val adFreeUntil = runBlocking { settingsStore.settings.first().adFreeUntil }
-        if (System.currentTimeMillis() < adFreeUntil) {
-            Log.d(GATE_TAG, "isAdFree=true (reward/ad-free credit active)")
-            return true
-        }
         val premium = runBlocking { entitlementManager.isEntitled() }
-        if (premium) {
-            Log.d(GATE_TAG, "isAdFree=true (premium entitlement active)")
-            return true
+        val suppress = AdGate.suppressAds(
+            adsEnabled = true,
+            adFreeUntilMillis = adFreeUntil,
+            premiumEntitled = premium,
+            nowMillis = System.currentTimeMillis(),
+        )
+        if (suppress) {
+            if (adFreeUntil > System.currentTimeMillis()) {
+                Log.d(GATE_TAG, "isAdFree=true (reward/ad-free credit active)")
+            } else {
+                Log.d(GATE_TAG, "isAdFree=true (premium entitlement active)")
+            }
         }
-        return false
+        return suppress
     }
 
     // ── Interstitial ────────────────────────────────────────────────

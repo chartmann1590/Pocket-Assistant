@@ -329,6 +329,9 @@
     <string name="reminder_default_title">Recordatorio de Pocket Assistant</string>
     <string name="reminder_title">Recordatorio</string>
     <string name="settings_about_desc">Apoya el proyecto y sigue las novedades del desarrollo.</string>
+    <string name="settings_premium_title">Premium</string>
+    <string name="settings_premium_subtitle">Opciones sin anuncios y de por vida</string>
+    <string name="settings_premium_manage">Administrar premium</string>
     <string name="settings_active_model">Modelo activo</string>
     <string name="settings_add_demo">Agregar elementos de demo</string>
     <string name="settings_alarm_sound">Sonido de alarma</string>
