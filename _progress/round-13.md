@@ -57,7 +57,7 @@ Robolectric/Shadow tests cannot prove BAL delivery (device proves that), but pin
 - [x] Extract exact test counts from XML reports
 - [x] Document in round-13.md: what changed, gate numbers, exact device steps for Sakura
 - [x] State plainly that BAL delivery itself is only device-provable
-- [ ] One push at end when gate is green
+- [x] One push at end when gate is green
 
 ## Constraints
 - Do not change: scheduling math, snooze/dismiss semantics, auto-stop, exact→inexact fallback, AdMob, billing, import/export, Spanish
