@@ -98,3 +98,55 @@ Final sweep of remaining hardcoded literals in app sources:
 ## Item 2: Spanish translations + parity test — DONE
 - values-es/strings.xml: 403 strings, all keys translated (neutral LatAm Spanish).
 - StringParityTest.kt: 3 tests (key sets, specifiers, >3-word identical check with named exceptions). All pass.
+
+## Item 3: Spanish bulk commands — DONE (commit 598f91d)
+- Source: PromptFactory.taskPlan reply-language rule + ES few-shot; BulkTaskExecutor
+  extractAllFragment EN+ES; Viewports/ViewModels BULK_VERB (mueve/muestrame),
+  LIST_READ (lista/mostrar/muestra/muéstrame/enumera), isListShapedBulkRequest ES
+  list verbs + singular ES shapes, BULK_GROUP ordinal cues (primera/segunda/
+  tercera/ultima) with singular nouns; bare-noun branch stays plural-only.
+- Tests: Round4rQuantifierTest +2 exact-shape ES ("marca la primera tarea
+  R4Zebra como completada", "marca todas las tareas R4Zebra como completadas");
+  BulkTaskOpsTest +2 (round5SpanishBulkCommands..., round5SpanishPrompt...);
+  BulkTaskGateTest.missesSingleTaskCommand updated (singular bulk now admitted
+  with preview; "create a task for tomorrow"/"uncomplete the R4RingTest task"
+  remain misses via plural-only bare nouns).
+- Gate: testDebugUnitTest testDebugBridgeContract lintDebug assembleDebug
+  BUILD SUCCESSFUL; 317 tests total, 0 failures/errors.
+
+## Item 5: Honest copy — verification only, no edits needed
+- Exhaustive grep of app/src/main (Kotlin, Java, XML): NO "unlimited", "any language",
+  "all language" claims anywhere in user-visible copy. The only "unlimited" mentions are
+  in docs/BRIEF-laura.md (internal spec document, not app copy — left untouched).
+- No language-support claims exist in app copy or string resources (values/strings.xml,
+  values-es/strings.xml). TranslationEngine.kt mentions "59 languages" but that is an
+  internal ML Kit capability comment, not user-facing marketing.
+- PromptFactory.kt already contains the required rule: "Always reply in the language of
+  the user's command" + Spanish example. No edits needed.
+- Item 5 is verification-only; no commit required for this item.
+
+## Gate results (final, item 4 included)
+- Command: ./gradlew testDebugUnitTest testDebugBridgeContract lintDebug assembleDebug
+- Result: BUILD SUCCESSFUL in 8s (69 actionable tasks: 2 executed, 67 up-to-date).
+- Test count from XML: 317 total tests across testDebugUnitTest + testDebugBridgeContract.
+- Failures: 0, Errors: 0 (verified by grep for failures="[1-9] and errors="[1-9] in all TEST-*.xml).
+
+## Commits (filled at end)
+- bcc3c1a: round-5: extract HomeScreen/Rewards/ProcessingSheet/UpdateBanner strings to resources
+- d29f90e: round-5: extract remaining user-visible strings to resources (tasks/import/settings/onboarding/detail/assistant/non-Compose)
+- 0a9a1d5: round-5: progress file - plan, grep accounting, findings
+- 379dbc7: Add Spanish (es) translations and string parity test
+- 598f91d: Add Spanish bulk-task commands with grounded plans and bilingual gates
+- Item 4 (per-app locale config): verified no action needed — manifest already has android:localeConfig="@xml/locales_config", locales_config.xml exists with en+es. No commit required.
+
+## Device steps for Sakura (filled at end)
+- Verify per-app locale switching: Settings → App → Pocket Assistant → Language, switch to Spanish, confirm UI renders in Spanish.
+- Verify Spanish AI commands work: "marca todas las tareas R4Zebra como completadas", "elimina la segunda tarea", etc.
+- Confirm all screens (Tasks, Import/Export, Settings, Onboarding, Assistant) show Spanish strings when app locale is Spanish.
+- No new device testing required for item 5 (honesty verification, no code changes).
+
+## CI (filled at end)
+- Workflow run ID: 51480818330
+- Status: completed, conclusion: success
+- Branch: laura/offline-ai-tasks
+- Commit: 598f91d (pushed 2026-12-24)
