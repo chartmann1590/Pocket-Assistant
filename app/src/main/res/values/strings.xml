@@ -47,6 +47,15 @@
     <string name="bulk_applied_count">Applied %1$d change(s).</string>
     <string name="bulk_undo_hint">You can undo this.</string>
     <string name="bulk_undone_desc">Undid %1$s.</string>
+    <string name="bulk_confirm_or_ignore">Confirm to apply, or ignore to discard.</string>
+    <string name="bulk_confirm_apply">Confirm to apply.</string>
+    <string name="bulk_and_more">… and %1$d more.</string>
+    <string name="bulk_card_default_header">Here is what I would change:</string>
+    <string name="bulk_dismissed">Dismissed.</string>
+    <string name="bulk_could_not_apply">Could not apply the bulk change.</string>
+    <string name="bulk_could_not_apply_action">Could not apply this action.</string>
+    <string name="bulk_undo_missing">Undo data is missing or corrupt.</string>
+    <string name="bulk_could_not_undo">Could not undo the bulk change.</string>
     <string name="assistant_intro_hint">Ask about your recent items, extracted reminders, bills, or tasks.</string>
 
     <!-- Round-5 misc UI extraction: home / rewards / moreapps / processing / update -->

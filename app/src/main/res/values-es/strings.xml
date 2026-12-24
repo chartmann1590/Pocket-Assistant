@@ -38,6 +38,15 @@
     <string name="bulk_applied_count">Se aplicaron %1$d cambio(s).</string>
     <string name="bulk_undo_hint">Puedes deshacer esto.</string>
     <string name="bulk_undone_desc">Se deshizo %1$s.</string>
+    <string name="bulk_confirm_or_ignore">Confirma para aplicar, o ignora para descartar.</string>
+    <string name="bulk_confirm_apply">Confirma para aplicar.</string>
+    <string name="bulk_and_more">… y %1$d más.</string>
+    <string name="bulk_card_default_header">Esto es lo que cambiaría:</string>
+    <string name="bulk_dismissed">Descartado.</string>
+    <string name="bulk_could_not_apply">No se pudo aplicar el cambio masivo.</string>
+    <string name="bulk_could_not_apply_action">No se pudo aplicar esta acción.</string>
+    <string name="bulk_undo_missing">Los datos para deshacer faltan o están dañados.</string>
+    <string name="bulk_could_not_undo">No se pudo deshacer el cambio masivo.</string>
     <string name="assistant_intro_hint">Pregunta sobre tus elementos recientes, recordatorios extraídos, facturas o tareas.</string>
     <string name="bulk_applying">Aplicando…</string>
     <string name="bulk_applied">Aplicado</string>
