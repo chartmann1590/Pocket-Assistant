@@ -15,6 +15,11 @@
     <string name="bulk_preview_header">Cambio masivo propuesto</string>
     <string name="bulk_apply_prefix">Aplicar</string>
     <string name="bulk_apply_suffix">cambio(s)</string>
+    <string name="bulk_plan_error_no_json">La respuesta del modelo no contenía JSON. No se cambió nada.</string>
+    <string name="bulk_plan_error_bad_json">No se pudo leer el plan del modelo. No se cambió nada. Inténtalo de nuevo o edita las tareas manualmente.</string>
+    <string name="bulk_plan_error_no_ops">El modelo no propuso ninguna operación. No se cambió nada.</string>
+    <string name="bulk_plan_error_invalid">El plan del modelo no era válido. No se cambió nada.</string>
+    <string name="assistant_intro_hint">Pregunta sobre tus elementos recientes, recordatorios extraídos, facturas o tareas.</string>
     <string name="bulk_applying">Aplicando…</string>
     <string name="bulk_applied">Aplicado</string>
     <string name="bulk_undo">Deshacer</string>
@@ -351,6 +356,9 @@
     <string name="settings_section_debug">Depuración</string>
     <string name="settings_section_local_data">Datos locales</string>
     <string name="settings_section_local_model">Modelo local</string>
+    <string name="model_tier_lightweight">Ligero</string>
+    <string name="model_tier_medium">Medio</string>
+    <string name="model_tier_heavy">Pesado</string>
     <string name="settings_section_more_apps">Más apps</string>
     <string name="settings_section_ollama">Servidor Ollama</string>
     <string name="settings_section_privacy">Privacidad</string>
@@ -404,6 +412,9 @@
     <string name="tasks_repeat_weekly">Semanalmente</string>
     <string name="tasks_repeats_label">Se repite: %1$s</string>
     <string name="tasks_tab_count">%1$d %2$s tareas</string>
+    <string name="tasks_tab_count_today">%1$d tareas para hoy</string>
+    <string name="tasks_tab_count_upcoming">%1$d próximas</string>
+    <string name="tasks_tab_count_done">%1$d completadas</string>
     <string name="tasks_tab_done">Completadas</string>
     <string name="tasks_tab_today">Hoy</string>
     <string name="tasks_tab_upcoming">Próximas</string>

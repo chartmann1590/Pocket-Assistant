@@ -24,6 +24,11 @@
     <string name="bulk_undo">Undo</string>
     <string name="bulk_undoing">Undoing…</string>
     <string name="bulk_undone">Undone</string>
+    <string name="bulk_plan_error_no_json">The model\'s reply did not contain JSON. Nothing was changed.</string>
+    <string name="bulk_plan_error_bad_json">Could not read the model\'s plan. Nothing was changed. Try again, or edit the tasks manually.</string>
+    <string name="bulk_plan_error_no_ops">The model proposed no operations. Nothing was changed.</string>
+    <string name="bulk_plan_error_invalid">The model\'s plan was invalid. Nothing was changed.</string>
+    <string name="assistant_intro_hint">Ask about your recent items, extracted reminders, bills, or tasks.</string>
 
     <!-- Round-5 misc UI extraction: home / rewards / moreapps / processing / update -->
     <string name="home_subtitle">Your local AI organizer</string>
@@ -356,6 +361,9 @@
     <string name="settings_section_debug">Debug</string>
     <string name="settings_section_local_data">Local Data</string>
     <string name="settings_section_local_model">Local Model</string>
+    <string name="model_tier_lightweight">Lightweight</string>
+    <string name="model_tier_medium">Medium</string>
+    <string name="model_tier_heavy">Heavy</string>
     <string name="settings_section_more_apps">More Apps</string>
     <string name="settings_section_ollama">Ollama Server</string>
     <string name="settings_section_privacy">Privacy</string>
@@ -409,6 +417,9 @@
     <string name="tasks_repeat_weekly">Weekly</string>
     <string name="tasks_repeats_label">Repeats: %1$s</string>
     <string name="tasks_tab_count">%1$d %2$s tasks</string>
+    <string name="tasks_tab_count_today">%1$d for today</string>
+    <string name="tasks_tab_count_upcoming">%1$d upcoming</string>
+    <string name="tasks_tab_count_done">%1$d completed</string>
     <string name="tasks_tab_done">Done</string>
     <string name="tasks_tab_today">Today</string>
     <string name="tasks_tab_upcoming">Upcoming</string>
