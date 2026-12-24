@@ -95,3 +95,6 @@ Final sweep of remaining hardcoded literals in app sources:
 
 ## CI (filled at end)
 (to be filled)
+## Item 2: Spanish translations + parity test — DONE
+- values-es/strings.xml: 403 strings, all keys translated (neutral LatAm Spanish).
+- StringParityTest.kt: 3 tests (key sets, specifiers, >3-word identical check with named exceptions). All pass.
