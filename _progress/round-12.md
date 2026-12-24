@@ -67,8 +67,8 @@ Fix the alarm presentation when notifications are disabled: deliver the presenta
 - [x] Implement activity alarm registration in AlarmScheduler
 - [x] Implement activity alarm cancellation in all cancel paths
 - [x] Update scheduling logic to register activity alarm when notifications disabled
-- [ ] Fix Settings warning strings EN + ES
-- [ ] Extend AlarmPresentation tests for all combinations
+- [x] Fix Settings warning strings EN + ES
+- [x] Extend AlarmPresentation tests for all combinations
 - [ ] Add Robolectric tests for dual registration with ShadowAlarmManager
 - [ ] Run gate: ./gradlew testDebugUnitTest lintDebug assembleDebug
 - [ ] Extract exact test counts from XML reports

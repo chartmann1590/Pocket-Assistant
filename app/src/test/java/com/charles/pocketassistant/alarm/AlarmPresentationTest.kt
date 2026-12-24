@@ -58,4 +58,47 @@ class AlarmPresentationTest {
     fun shouldShowWarning_whenAlarmsEnabled_notificationsDisabled_shows() {
         assertEquals(true, AlarmPresentation.shouldShowAlarmVisibilityWarning(true, false))
     }
+
+    // ------------------------------------------------------------------
+    // Round 12: requiresActivityAlarm — whether the AlarmManager activity
+    // component must be registered alongside the broadcast alarm.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun requiresActivityAlarm_notificationsDisabled_requiredRegardlessOfFsi() {
+        // Notifications off: no notification can present, so the activity
+        // alarm is required no matter what full-screen intent says.
+        assertEquals(true, AlarmPresentation.requiresActivityAlarm(false, 3))
+        assertEquals(true, AlarmPresentation.requiresActivityAlarm(false, 2))
+        assertEquals(true, AlarmPresentation.requiresActivityAlarm(false, 0))
+    }
+
+    @Test
+    fun requiresActivityAlarm_notificationsEnabled_fsiAllowed_notRequired() {
+        // Notifications work + FSI allowed: normal full-screen path, no
+        // activity alarm needed.
+        assertEquals(false, AlarmPresentation.requiresActivityAlarm(true, 3))
+        assertEquals(false, AlarmPresentation.requiresActivityAlarm(true, 4))
+    }
+
+    @Test
+    fun requiresActivityAlarm_notificationsEnabled_fsiDenied_notRequired() {
+        // Notifications work but FSI denied: heads-up notification presents,
+        // no activity alarm needed.
+        assertEquals(false, AlarmPresentation.requiresActivityAlarm(true, 3))
+        assertEquals(false, AlarmPresentation.requiresActivityAlarm(true, 2))
+    }
+
+    @Test
+    fun requiresActivityAlarm_notificationsEnabled_channelMuted_required() {
+        // Notifications enabled at app level but the alarm channel is muted
+        // (IMPORTANCE_NONE == 0): no UI can present, activity alarm required.
+        assertEquals(true, AlarmPresentation.requiresActivityAlarm(true, 0))
+    }
+
+    @Test
+    fun requiresActivityAlarm_notificationsDisabled_channelMuted_required() {
+        // Both off: required.
+        assertEquals(true, AlarmPresentation.requiresActivityAlarm(false, 0))
+    }
 }

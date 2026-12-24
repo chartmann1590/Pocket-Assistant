@@ -377,7 +377,7 @@
     <string name="settings_perm_notifications">Notificaciones</string>
     <string name="settings_perm_tap_to_grant">Toca para conceder</string>
     <string name="settings_alarm_notifications_warning">Las alarmas no pueden mostrar su pantalla</string>
-    <string name="settings_alarm_notifications_warning_summary">Las notificaciones están desactivadas, así que las alarmas sonarán sin pantalla. Activa las notificaciones para ver la pantalla de la alarma cuando suene.</string>
+    <string name="settings_alarm_notifications_warning_summary">Las notificaciones están desactivadas, así que las alarmas seguirán sonando pero no mostrarán pantalla ni botones. Activa las notificaciones para ver la pantalla de la alarma cuando suene.</string>
     <string name="settings_open_notification_settings">Abrir ajustes de notificaciones</string>
     <string name="settings_privacy_1">OCR e IA local se ejecutan en el dispositivo</string>
     <string name="settings_privacy_2">Ollama es opcional y configurado por el usuario</string>
