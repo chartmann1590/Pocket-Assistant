@@ -28,6 +28,25 @@
     <string name="bulk_plan_error_bad_json">Could not read the model\'s plan. Nothing was changed. Try again, or edit the tasks manually.</string>
     <string name="bulk_plan_error_no_ops">The model proposed no operations. Nothing was changed.</string>
     <string name="bulk_plan_error_invalid">The model\'s plan was invalid. Nothing was changed.</string>
+    <!-- Round-6 bulk plan text localization -->
+    <string name="bulk_summary_create">Create %1$d task(s)</string>
+    <string name="bulk_summary_create_with_title">Create 1 task</string>
+    <string name="bulk_summary_complete">Complete %1$d task(s)</string>
+    <string name="bulk_summary_reopen">Reopen %1$d task(s)</string>
+    <string name="bulk_summary_delete">Delete %1$d task(s)</string>
+    <string name="bulk_summary_reschedule">Reschedule %1$d task(s)</string>
+    <string name="bulk_summary_edit">Edit %1$d task(s)</string>
+    <string name="bulk_summary_list">List %1$d task(s)</string>
+    <string name="bulk_summary_generic">%1$s %2$d</string>
+    <string name="bulk_change_complete">Complete: %1$s</string>
+    <string name="bulk_change_reopen">Reopen: %1$s</string>
+    <string name="bulk_change_delete">Delete: %1$s</string>
+    <string name="bulk_list_answer_no_match">No tasks match that filter.</string>
+    <string name="bulk_list_answer_item">• %1$s (due %2$s)%3$s</string>
+    <string name="bulk_list_answer_no_date">no date</string>
+    <string name="bulk_applied_count">Applied %1$d change(s).</string>
+    <string name="bulk_undo_hint">You can undo this.</string>
+    <string name="bulk_undone_desc">Undid %1$s.</string>
     <string name="assistant_intro_hint">Ask about your recent items, extracted reminders, bills, or tasks.</string>
 
     <!-- Round-5 misc UI extraction: home / rewards / moreapps / processing / update -->

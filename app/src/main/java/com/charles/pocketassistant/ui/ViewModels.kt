@@ -892,6 +892,39 @@ class AssistantViewModel @Inject constructor(
         }
 
         /**
+         * Round 6 Part 0: Overload that accepts a [BulkStrings] provider for
+         * localized rendering. The [summary] is already localized by the caller
+         * (via [BulkTaskExecutor.localizedSummaryFor]); this overload only
+         * changes the frame strings.
+         */
+        internal fun bulkPreviewCardText(
+            reply: String,
+            summary: String,
+            resolvedOps: List<BulkTaskExecutor.ResolvedOp>,
+            strings: com.charles.pocketassistant.ai.tasks.BulkStrings
+        ): String {
+            val sb = StringBuilder()
+            val resolvedLine = summary.ifBlank { "Here is what I would change:" }
+            sb.append(resolvedLine)
+            val cap = 12
+            if (resolvedOps.isNotEmpty()) {
+                sb.append('\n')
+                resolvedOps.take(cap).forEachIndexed { index, op ->
+                    sb.append(index + 1).append(". ")
+                    sb.append(op.changes.joinToString("; "))
+                    sb.append('\n')
+                }
+                if (resolvedOps.size > cap) {
+                    sb.append("… and ").append(resolvedOps.size - cap).append(" more.\n")
+                }
+                sb.append("Confirm to apply, or ignore to discard.")
+            } else {
+                sb.append("Confirm to apply.")
+            }
+            return sb.toString().trimEnd()
+        }
+
+        /**
          * Q&A guard (round-4m defect 2): a mutation-shaped request that falls
          * through to the Q&A path must never be allowed to claim the change
          * happened. Returns an extra rule to append to the Q&A prompt when the
@@ -1488,7 +1521,9 @@ class AssistantViewModel @Inject constructor(
         val matched = TaskSelectorEvaluator.resolve(
             selector, allTasks, System.currentTimeMillis(), TimeZone.getDefault().id
         )
-        return BulkTaskExecutor.listAnswer(matched).ifBlank { "No matching tasks." }
+        // Round 6 Part 0: Use localized list answer
+        val strings = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext)
+        return BulkTaskExecutor.localizedListAnswer(strings, matched).ifBlank { "No matching tasks." }
     }
 
     private suspend fun postBulkReply(
@@ -1521,7 +1556,14 @@ class AssistantViewModel @Inject constructor(
         plan: BulkTaskExecutor.ResolvedPlan
     ) {
         val now = System.currentTimeMillis()
-        val summary = plan.ops.joinToString("; ") { it.summary }
+        // Round 6 Part 0: Use localized summary if available
+        val strings = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext)
+        val summary = plan.ops.joinToString("; ") { op ->
+            // Try to get localized summary; fall back to existing summary
+            op.summary.ifBlank {
+                BulkTaskExecutor.localizedSummaryFor(strings, op.verb, op.targetIds.size, op)
+            }
+        }
         val planJson = assistantJson.encodeToString(
             BulkTaskExecutor.ResolvedPlan.serializer(),
             plan
@@ -1680,9 +1722,12 @@ class AssistantViewModel @Inject constructor(
                         AlarmScheduler.sync(appContext, id)
                     }
                     val snapshotJson = BulkTaskApplier.snapshotToJson(snapshot)
+                    // Round 6 Part 0: Localized feedback
+                    val feedbackText = appContext.getString(R.string.bulk_applied_count, plan.totalAffected) +
+                        " " + appContext.getString(R.string.bulk_undo_hint)
                     action.copy(
                         status = AssistantActionStatus.CONFIRMED,
-                        feedback = "Applied ${plan.totalAffected} change(s). You can undo this.",
+                        feedback = feedbackText,
                         fallbackNote = snapshotJson
                     )
                 }.getOrElse { error ->
@@ -1810,7 +1855,8 @@ class AssistantViewModel @Inject constructor(
                 }
                 action.copy(
                     status = AssistantActionStatus.DISMISSED,
-                    feedback = "Undid ${snapshot.description}.",
+                    // Round 6 Part 0: Localized undo feedback
+                    feedback = appContext.getString(R.string.bulk_undone_desc, snapshot.description),
                     fallbackNote = ""
                 )
             }.getOrElse { error ->

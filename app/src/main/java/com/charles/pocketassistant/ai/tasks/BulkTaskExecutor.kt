@@ -240,6 +240,39 @@ object BulkTaskExecutor {
         op: BulkOp,
         targets: List<TaskEntity>,
         nowMillis: Long
+    ): List<String> = buildChangesInternal(verb, op, targets, nowMillis)
+
+    /**
+     * Round 6 Part 0: localized change lines via [strings]. The per-item
+     * content (titles, dates) stays as-is; the frames are localized.
+     */
+    fun localizedBuildChanges(
+        strings: BulkStrings,
+        verb: String,
+        op: BulkOp,
+        targets: List<TaskEntity>,
+        nowMillis: Long
+    ): List<String> {
+        val base = buildChangesInternal(verb, op, targets, nowMillis)
+        return base.map { line ->
+            when (verb) {
+                "complete" -> strings.changeComplete(line.substringAfter(':').trim())
+                "reopen" -> strings.changeReopen(line.substringAfter(':').trim())
+                "delete" -> strings.changeDelete(line.substringAfter(':').trim())
+                "reschedule" -> line
+                "edit" -> line
+                "create" -> line
+                "list" -> line
+                else -> line
+            }
+        }
+    }
+
+    private fun buildChangesInternal(
+        verb: String,
+        op: BulkOp,
+        targets: List<TaskEntity>,
+        nowMillis: Long
     ): List<String> = when (verb) {
         "complete" -> targets.map { "Complete: ${it.title}" }
         "reopen" -> targets.map { "Reopen: ${it.title}" }
@@ -291,6 +324,50 @@ object BulkTaskExecutor {
     }
 
     /**
+     * Round 6 Part 0: localized summary via [strings]. Same semantics as
+     * [summaryFor] but the frame comes from the resource provider. The verb
+     * is the resolved action word; the sentence frame is localized.
+     */
+    fun localizedSummaryFor(strings: BulkStrings, verb: String, count: Int, op: BulkOp): String {
+        return when (verb) {
+            "create" -> strings.summaryCreate(count, op.title.isNotBlank())
+            "complete" -> strings.summaryComplete(count)
+            "reopen" -> strings.summaryReopen(count)
+            "delete" -> strings.summaryDelete(count)
+            "reschedule" -> strings.summaryReschedule(count)
+            "edit" -> strings.summaryEdit(count)
+            "list" -> strings.summaryList(count)
+            else -> strings.summaryGeneric(verb, count)
+        }
+    }
+
+    /**
+     * Round 6 Part 0: localized change lines via [strings]. The per-item
+     * content (titles, dates) stays as-is; the frames are localized.
+     */
+    fun localizedBuildChanges(
+        strings: BulkStrings,
+        verb: String,
+        op: BulkOp,
+        targets: List<TaskEntity>,
+        nowMillis: Long
+    ): List<String> {
+        val base = buildChanges(verb, op, targets, nowMillis)
+        return base.map { line ->
+            when (verb) {
+                "complete" -> strings.changeComplete(line.substringAfter(':').trim())
+                "reopen" -> strings.changeReopen(line.substringAfter(':').trim())
+                "delete" -> strings.changeDelete(line.substringAfter(':').trim())
+                "reschedule" -> line
+                "edit" -> line
+                "create" -> line
+                "list" -> line
+                else -> line
+            }
+        }
+    }
+
+    /**
      * Render a "list" answer FROM THE DB (the model may shape the selector only,
      * never the list content). Returns a plain-text list of real titles.
      */
@@ -302,6 +379,20 @@ object BulkTaskExecutor {
                 val due = t.dueAtLocal?.take(10) ?: "no date"
                 val done = if (t.isDone) " ✓" else ""
                 "• ${t.title} (due $due)$done"
+            }
+        }
+
+    /**
+     * Round 6 Part 0: localized list answer via [strings].
+     */
+    fun localizedListAnswer(strings: BulkStrings, targets: List<TaskEntity>): String =
+        if (targets.isEmpty()) {
+            strings.listAnswerNoMatch()
+        } else {
+            targets.joinToString("\n") { t ->
+                val due = t.dueAtLocal?.take(10) ?: strings.listAnswerNoDate()
+                val done = if (t.isDone) " ✓" else ""
+                strings.listAnswerItem(t.title, due, done)
             }
         }
 

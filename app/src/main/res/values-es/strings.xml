@@ -19,6 +19,25 @@
     <string name="bulk_plan_error_bad_json">No se pudo leer el plan del modelo. No se cambió nada. Inténtalo de nuevo o edita las tareas manualmente.</string>
     <string name="bulk_plan_error_no_ops">El modelo no propuso ninguna operación. No se cambió nada.</string>
     <string name="bulk_plan_error_invalid">El plan del modelo no era válido. No se cambió nada.</string>
+    <!-- Round-6 bulk plan text localization -->
+    <string name="bulk_summary_create">Crear %1$d tarea(s)</string>
+    <string name="bulk_summary_create_with_title">Crear 1 tarea</string>
+    <string name="bulk_summary_complete">Completar %1$d tarea(s)</string>
+    <string name="bulk_summary_reopen">Reabrir %1$d tarea(s)</string>
+    <string name="bulk_summary_delete">Eliminar %1$d tarea(s)</string>
+    <string name="bulk_summary_reschedule">Reprogramar %1$d tarea(s)</string>
+    <string name="bulk_summary_edit">Editar %1$d tarea(s)</string>
+    <string name="bulk_summary_list">Listar %1$d tarea(s)</string>
+    <string name="bulk_summary_generic">%1$s %2$d</string>
+    <string name="bulk_change_complete">Completar: %1$s</string>
+    <string name="bulk_change_reopen">Reabrir: %1$s</string>
+    <string name="bulk_change_delete">Eliminar: %1$s</string>
+    <string name="bulk_list_answer_no_match">No hay tareas que coincidan con ese filtro.</string>
+    <string name="bulk_list_answer_item">• %1$s (vence %2$s)%3$s</string>
+    <string name="bulk_list_answer_no_date">sin fecha</string>
+    <string name="bulk_applied_count">Se aplicaron %1$d cambio(s).</string>
+    <string name="bulk_undo_hint">Puedes deshacer esto.</string>
+    <string name="bulk_undone_desc">Se deshizo %1$s.</string>
     <string name="assistant_intro_hint">Pregunta sobre tus elementos recientes, recordatorios extraídos, facturas o tareas.</string>
     <string name="bulk_applying">Aplicando…</string>
     <string name="bulk_applied">Aplicado</string>
