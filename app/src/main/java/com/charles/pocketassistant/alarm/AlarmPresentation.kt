@@ -58,6 +58,29 @@ object AlarmPresentation {
     }
 
     /**
+     * Round 12: whether [AlarmScheduler] must additionally register an
+     * AlarmManager **activity** PendingIntent for [AlarmActivity] at the
+     * alarm's fire instant, so the presentation is delivered by the system
+     * (which carries the background-activity-launch privilege) instead of
+     * relying on the app launching itself from the background.
+     *
+     * Required exactly when no notification UI can present at all:
+     * - notifications disabled entirely, or
+     * - the alarm channel's importance is IMPORTANCE_NONE (user muted the
+     *   channel), so the heads-up/full-screen path cannot show either.
+     *
+     * When notifications work (with or without full-screen intent), the
+     * normal notification path presents the alarm and the activity alarm is
+     * NOT needed — registering it would risk a double presentation.
+     *
+     * @param notificationsEnabled whether the app may post notifications.
+     * @param channelImportance the alarm channel's importance
+     *   (NotificationManager.IMPORTANCE_NONE == 0 means muted).
+     */
+    fun requiresActivityAlarm(notificationsEnabled: Boolean, channelImportance: Int): Boolean =
+        !notificationsEnabled || channelImportance == android.app.NotificationManager.IMPORTANCE_NONE
+
+    /**
      * Whether the Settings > Alarms section should show the Round-11 warning
      * row: alarms are switched on but notifications are disabled, so the next
      * alarm would ring silently.

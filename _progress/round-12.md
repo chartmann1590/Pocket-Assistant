@@ -62,11 +62,11 @@ Fix the alarm presentation when notifications are disabled: deliver the presenta
 
 ## Checkboxes
 - [x] Read brief and understand Round 11 defect
-- [ ] Write this _progress/round-12.md FIRST (commit early per part)
-- [ ] Extend AlarmPresentation with activity-component-required flag
-- [ ] Implement activity alarm registration in AlarmScheduler
-- [ ] Implement activity alarm cancellation in all cancel paths
-- [ ] Update scheduling logic to register activity alarm when notifications disabled
+- [x] Write this _progress/round-12.md FIRST (commit early per part)
+- [x] Extend AlarmPresentation with activity-component-required flag
+- [x] Implement activity alarm registration in AlarmScheduler
+- [x] Implement activity alarm cancellation in all cancel paths
+- [x] Update scheduling logic to register activity alarm when notifications disabled
 - [ ] Fix Settings warning strings EN + ES
 - [ ] Extend AlarmPresentation tests for all combinations
 - [ ] Add Robolectric tests for dual registration with ShadowAlarmManager

@@ -50,6 +50,56 @@ object AlarmScheduler {
     fun alarmUri(taskId: String): Uri =
         Uri.parse("pocketassistant://alarm/${Uri.encode(taskId)}")
 
+    /**
+     * Round 12: distinct PendingIntent identity for the AlarmManager
+     * **activity** alarm (the notification-disabled presentation path).
+     *
+     * Identity = request code + data URI + action + component, so this must
+     * never collide with:
+     * - broadcast alarm: [alarmRequestCode] + [alarmUri]
+     * - snooze/dismiss actions: `taskId.hashCode() xor 0x515A0000 / 0x333C0000`
+     *   + `pocketassistant://alarm/<action>/<id>`
+     * - ring content intent: `2000 + taskId.hashCode()` + `pocketalarm://task/<id>`
+     * - full-screen-intent activity: `taskId.hashCode() xor 0x7A110000`
+     *   + `pocketalarm://alarm/<id>` (same component as this one, so the
+     *   request code and URI must differ — they do: 0x411A0000 xor and
+     *   `pocketalarm://activity/` vs `pocketalarm://alarm/`).
+     *
+     * The distinct URI scheme (`pocketalarm://activity/`) also keeps the
+     * data-URI component unique even if the request-code derivation ever
+     * changed.
+     */
+    private const val ACTIVITY_ALARM_REQUEST_CODE_XOR = 0x411A0000
+
+    fun activityAlarmRequestCode(taskId: String): Int =
+        taskId.hashCode() xor ACTIVITY_ALARM_REQUEST_CODE_XOR
+
+    fun activityAlarmUri(taskId: String): Uri =
+        Uri.parse("pocketalarm://activity/${Uri.encode(taskId)}")
+
+    /**
+     * Builds the activity PendingIntent delivered by AlarmManager when the
+     * presentation must bypass notifications (round 12). Same intent shape
+     * as the full-screen-intent PendingIntent and the round-11 direct
+     * launch: data + EXTRA_TASK_ID + EXTRA_TITLE + NEW_TASK, targeting
+     * [AlarmActivity]. FLAG_UPDATE_CURRENT + FLAG_IMMUTABLE so repeated
+     * schedules replace the slot instead of stacking.
+     */
+    private fun activityAlarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
+        val intent = Intent(context, AlarmActivity::class.java).apply {
+            data = activityAlarmUri(task.id)
+            putExtra(AlarmReceiver.EXTRA_TASK_ID, task.id)
+            putExtra(AlarmReceiver.EXTRA_TITLE, task.title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            context,
+            activityAlarmRequestCode(task.id),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun alarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             data = alarmUri(task.id)
@@ -199,6 +249,52 @@ object AlarmScheduler {
             Log.w(TAG, "Exact alarm denied for task ${task.id}; using inexact", e)
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, pendingIntent)
         }
+
+        // Round 12: when notifications are disabled (or the alarm channel is
+        // muted), no notification UI can present the alarm — the round-11
+        // direct launch is blocked by Android's background-activity-launch
+        // restriction. Register a SECOND alarm whose PendingIntent targets
+        // AlarmActivity itself: AlarmManager delivers activity PendingIntents
+        // with the background-launch privilege, so the screen appears at the
+        // fire instant. Same instant, same exact/inexact policy as the
+        // broadcast alarm above.
+        if (presentationRequiresActivityAlarm(context)) {
+            val activityIntent = activityAlarmPendingIntent(context, task)
+            try {
+                if (exact) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP, fireAt, activityIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP, fireAt, activityIntent
+                    )
+                }
+                Log.i(TAG, "Scheduled activity alarm for task ${task.id} at $fireAt (notifications disabled)")
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Exact activity alarm denied for task ${task.id}; using inexact", e)
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, activityIntent)
+            }
+        }
+    }
+
+    /**
+     * Round 12: whether the app can post notifications at all right now.
+     * Mirrors [AlarmRingService]'s check (app-level notifications enabled +
+     * the alarm channel's importance) and feeds
+     * [AlarmPresentation.requiresActivityAlarm].
+     */
+    private fun presentationRequiresActivityAlarm(context: Context): Boolean {
+        val notificationsEnabled =
+            androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val channelImportance = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.getNotificationChannel(AlarmRingService.CHANNEL_ID)?.importance
+                ?: android.app.NotificationManager.IMPORTANCE_HIGH
+        } else {
+            android.app.NotificationManager.IMPORTANCE_HIGH
+        }
+        return AlarmPresentation.requiresActivityAlarm(notificationsEnabled, channelImportance)
     }
 
     /** Cancels a task's pending alarm (used when a task is deleted or done). */
@@ -215,7 +311,23 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(pendingIntent)
-        Log.i(TAG, "Cancelled alarm for task $taskId")
+
+        // Round 12: cancel the activity alarm too (same identity as the one
+        // registered in setAlarm), so no orphan activity alarm survives a
+        // delete/complete/dismiss/snooze/alarms-off/reschedule.
+        val activityIntent = Intent(context, AlarmActivity::class.java).apply {
+            data = activityAlarmUri(taskId)
+            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val activityPendingIntent = PendingIntent.getActivity(
+            context,
+            activityAlarmRequestCode(taskId),
+            activityIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(activityPendingIntent)
+        Log.i(TAG, "Cancelled alarm for task $taskId (broadcast + activity)")
     }
 
     /**
