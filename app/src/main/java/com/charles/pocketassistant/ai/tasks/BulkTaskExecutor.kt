@@ -167,7 +167,7 @@ object BulkTaskExecutor {
             // bulk instruction, candidates were sent, and the resolved plan covers a proper subset
             // of candidates whose titles match the fragment, expand to ALL matching candidates.
             if (allFragment != null && candidates.isNotEmpty()) {
-                val expanded = expandAllCoverage(verb, distinct, candidates, allFragment)
+                val expanded = expandAllCoverage(verb, distinct, candidates, allTasks, allFragment)
                 if (expanded != null) {
                     distinct = expanded
                 }
@@ -319,7 +319,7 @@ object BulkTaskExecutor {
      * Returns null if the instruction has no "all"-shaped quantifier or no
      * meaningful fragment after it.
      */
-    private fun extractAllFragment(instruction: String): String? {
+    internal fun extractAllFragment(instruction: String): String? {
         val trimmed = instruction.trim()
 
         // Round 5 (bilingual): find the "all" marker — English "all" or Spanish
@@ -330,16 +330,28 @@ object BulkTaskExecutor {
         val afterMarker = trimmed.substring(marker.range.last + 1).trim()
         if (afterMarker.isEmpty()) return null
 
-        // Remove trailing verbs like "done", "tasks", "deleted", etc.
-        // Common patterns: "all X tasks", "all X", "all X done", "all X deleted";
-        // ES: "todas las X", "todos los X", "cada X".
-        val stopWords = setOf(
+        // Two word classes after the "all" marker:
+        //  1. TRAILING state verbs/adjectives ("done", "deleted", "completed",
+        //     "como", "hechas", "completadas", ...) — these END the fragment.
+        //  2. OBJECT nouns ("tasks"/"task"/"tarea"/"tareas"/"recordatorio(s)")
+        //     and articles ("las"/"los"/...) — these are the bulk-target head
+        //     words, NOT part of the fragment, so they are SKIPPED (not break).
+        // Round 5c: "todas las tareas R4Zebra" has the noun "tareas" BEFORE the
+        // fragment "R4Zebra"; breaking on it yielded a null fragment and the
+        // deterministic Spanish plan fell through to the (garbling) model.
+        val trailingStopWords = setOf(
             // English
-            "done", "deleted", "completed", "tasks", "task", "resolved",
+            "done", "deleted", "completed", "resolved",
             // Spanish
             "como", "hechas", "hecho", "hecha", "hechos", "completadas",
             "completado", "completada", "completados", "eliminadas",
-            "eliminados", "tarea", "tareas", "recordatorio", "recordatorios"
+            "eliminados"
+        )
+        val skipWords = setOf(
+            // Object nouns (the bulk-target head word)
+            "tasks", "task", "tarea", "tareas", "recordatorio", "recordatorios",
+            // Articles
+            "las", "los", "el", "la", "un", "una", "unos", "unas"
         )
         val fragments = mutableListOf<String>()
         var current = StringBuilder()
@@ -349,13 +361,20 @@ object BulkTaskExecutor {
             val word = afterMarker.substring(i).takeWhile { !it.isWhitespace() }
             val lower = word.lowercase().trim(',', '.', ';', ':', '!', '¿', '¡', '(', ')')
 
-            // Stop at common verb boundaries
-            if (lower in stopWords) {
+            // Stop at trailing state verbs/adjectives.
+            if (lower in trailingStopWords) {
                 if (current.isNotEmpty()) {
                     fragments.add(current.toString())
                     current = StringBuilder()
                 }
                 break
+            }
+
+            // Round 5c: skip object nouns and articles — they are not the fragment.
+            // "todas las tareas R4Zebra" -> fragment "R4Zebra".
+            if (lower in skipWords) {
+                i += word.length + 1
+                continue
             }
 
             current.append(word).append(" ")
@@ -409,34 +428,52 @@ object BulkTaskExecutor {
         verb: String,
         resolved: List<TaskEntity>,
         candidates: List<TaskEntity>,
+        allTasks: List<TaskEntity>,
         fragment: String
     ): List<TaskEntity>? {
         // Find all candidates that match the fragment
         val matching = candidates.filter { matchesAllFragment(it, fragment) }
-        
-        if (matching.isEmpty()) return null
-        
+        // Round 5c: for done-state constraints, also look at the FULL task list,
+        // not just the open-only prefilter. A reopen instruction must be able to
+        // reach already-done tasks that never appear in the candidates.
+        val fullMatching = allTasks.filter { matchesAllFragment(it, fragment) }
+
+        if (matching.isEmpty() && fullMatching.isEmpty()) return null
+
         // Filter matching candidates based on the verb's constraints
         val eligibleMatching = when (verb) {
             "complete" -> matching.filter { !it.isDone }
-            "reopen" -> matching.filter { it.isDone }
+            "reopen" -> fullMatching.filter { it.isDone }
             else -> matching
         }
-        
-        // Check if the resolved set already covers all eligible candidates
-        val resolvedIds = resolved.map { it.id }.toSet()
+
+        // Round 5c: enforce the verb's done-state constraint on the RESOLVED set
+        // too, not just on expansion. The deterministic Spanish path resolves a
+        // text selector against the whole DB (allTasks), so a complete op can pick
+        // up already-done tasks and a reopen op can pick up open tasks. Indices
+        // resolve against the open-only prefilter and are unaffected.
         val eligibleIds = eligibleMatching.map { it.id }.toSet()
-        
+        val resolvedIds = resolved.map { it.id }.toSet()
+        val hasDoneConstraint = verb == "complete" || verb == "reopen"
+        if (hasDoneConstraint) {
+            val filtered = resolved.filter { it.id in eligibleIds }
+            if (filtered.size != resolved.size) {
+                // Removed ineligible (done-for-complete / open-for-reopen) rows.
+                return filtered.ifEmpty { null }
+            }
+        }
+
+        // Check if the resolved set already covers all eligible candidates
         if (resolvedIds.containsAll(eligibleIds)) {
             return null // Already complete, no expansion needed
         }
-        
+
         // Check if resolved is a proper subset (some but not all)
         if (resolvedIds.any { it in eligibleIds } && !resolvedIds.containsAll(eligibleIds)) {
             // Expand: return all eligible candidates
             return eligibleMatching
         }
-        
+
         return null
     }
 

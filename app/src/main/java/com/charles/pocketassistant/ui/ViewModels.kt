@@ -19,6 +19,7 @@ import com.charles.pocketassistant.ai.tasks.BulkTaskExecutor
 import com.charles.pocketassistant.ai.tasks.BulkTaskPlan
 import com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser
 import com.charles.pocketassistant.ai.tasks.PlanResult
+import com.charles.pocketassistant.ai.tasks.SpanishBulkPlanBuilder
 import com.charles.pocketassistant.ai.tasks.TaskSelectorEvaluator
 import com.charles.pocketassistant.alarm.AlarmScheduler
 import com.charles.pocketassistant.data.datastore.AiMode
@@ -1290,6 +1291,44 @@ class AssistantViewModel @Inject constructor(
             .joinToString(" ")
         val candidates = TaskSelectorEvaluator.prefilter(allTasks, keyword, 60)
         val candidateText = TaskSelectorEvaluator.renderCandidates(candidates)
+        // Round 5c defect 1: KNOWN Spanish bulk shapes are resolved
+        // deterministically, WITHOUT a model call. The on-device model mangles
+        // exactly these shapes under the es prompt (the device test returned the
+        // garbled reply "Marcando las R4ZebrabrasasR4tascomohechasla" with zero
+        // ops), so the builder owns them end-to-end. Anything it does not know
+        // falls through to the model path below, untouched.
+        val deterministic = SpanishBulkPlanBuilder.buildOrNull(question)
+        if (deterministic != null) {
+            val valid = BulkTaskPlanParser.validate(deterministic)
+            if (valid is PlanResult.Valid) {
+                val nowMillis = System.currentTimeMillis()
+                val zone = TimeZone.getDefault().id
+                val previewed = BulkTaskExecutor.preview(
+                    valid.plan, allTasks, candidates, nowMillis, zone, question
+                )
+                if (previewed.isFailure) {
+                    postBulkReply(question, threadId, userCreatedAt,
+                        previewed.exceptionOrNull()?.message
+                            ?: "Could not resolve the tasks. Nothing was changed.")
+                    return true
+                }
+                val resolved = previewed.getOrThrow()
+                // List-only deterministic plans: answer from the DB, no card.
+                if (valid.plan.ops.all { it.verb == "list" }) {
+                    val ids = resolved.ops.flatMap { it.targetIds }.toSet()
+                    val targets = allTasks.filter { it.id in ids }.sortedBy { it.id }
+                    postBulkReply(question, threadId, userCreatedAt,
+                        BulkTaskExecutor.listAnswer(targets).ifBlank { "No matching tasks." })
+                    return true
+                }
+                proposeBulkPreview(question, threadId, userCreatedAt, resolved)
+                return true
+            }
+            // Builder produced a plan but validation rejected it: honest failure,
+            // never the garbled model text.
+            postBulkReply(question, threadId, userCreatedAt, bulkFailureMessage((valid as PlanResult.Invalid).code))
+            return true
+        }
         val planResult = localLlmEngine.answerTaskPlan(question, candidateText, allowCreate).getOrElse {
             // Round-4l: only list-shaped requests fall back to the DB answer when
             // the model fails; mutation requests get an honest failure reply.
