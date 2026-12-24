@@ -72,3 +72,34 @@ Steps (checklist B fresh-data leg):
 6. Capture logcat lines around the import (TaskCsvFormat / import screen) as evidence.
 
 Report back: pass/fail per step, screenshot of the import result line, and the diff result.
+
+## Results (this session, Dec 24, 2026)
+
+- Fix: `TaskCsvFormat.kt` — `splitCsvLine` now returns `CsvLineSplit(fields, end)`;
+  `parse()` advances by `record.end` (just past the record's CRLF/LF terminator) for
+  both header and data rows. Blank-record skip added (a trailing newline no longer
+  creates a phantom record). Header acceptance, unescaping, validation, and error
+  format unchanged; row numbers now count RECORDS, not physical lines.
+- Tests added (4) in `TaskImportExportTest.kt`:
+  1. round-trip with embedded newlines, commas, doubled quotes, trailing empty line,
+     unicode/emoji, empty details → field-for-field equality of all 13 columns;
+  2. literal fixture mirroring real export shape (13-col header + 3 records with
+     multiline details);
+  3. malformed record after a valid multiline record reports that record's index
+     (record numbering, not physical lines);
+  4. legacy 8-column file with multiline field parses.
+- Gate: `./gradlew testDebugUnitTest testDebugBridgeContract lintDebug assembleDebug --offline`
+  → **BUILD SUCCESSFUL**.
+  - testDebugUnitTest: tests=385 skipped=0 failures=0 errors=0 (from XML; baseline 381 + 4 new)
+  - testDebugBridgeContract: tests=22 skipped=0 failures=0 errors=0
+  - lintDebug: no new issues (118 warnings, 2 hints, all pre-existing; the
+    "118 errors/warnings listed in baseline but not found" notice is pre-existing
+    baseline drift, not introduced by this change; the litertlm Kotlin metadata
+    version lines are pre-existing dependency warnings, not errors in our code)
+  - assembleDebug: APK built successfully.
+- Commits on branch `laura/round-9-csv-multiline` (from bea8402):
+  - d9b0fc0 Round 9: fix CSV parse() record advance for multiline quoted fields
+  - 5556e73 test(csv): add multiline round-trip, fixture, malformed, and legacy tests for record-advance fix
+  - e1669aa test(csv): fix malformed-record fixture to match 13-field schema
+- Nothing outside the CSV parser + its tests was touched. ICS/JSON parsers untouched.
+- Device steps above are WRITTEN for Sakura, NOT executed here (no device in this session).
