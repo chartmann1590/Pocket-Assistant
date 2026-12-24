@@ -77,6 +77,11 @@ Robolectric/Shadow tests cannot prove BAL delivery (device proves that), but pin
 
 Note: BAL delivery itself is only device-provable. Unit tests pin the mechanism (options bundle construction, PendingIntent identity) but cannot simulate the platform's BAL enforcement. Sakura's device test is the proof.
 
+## Push Status
+- **Branch**: laura/offline-ai-tasks
+- **Final head**: a2c17da
+- **Pushed**: to origin at gate green
+
 ## What Changed (Round 13)
 
 ### Implementation
