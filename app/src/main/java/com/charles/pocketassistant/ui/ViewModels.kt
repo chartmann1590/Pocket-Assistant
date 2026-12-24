@@ -2659,7 +2659,11 @@ data class SettingsUiState(
     val alarmPermissionHint: String = "",
     // Round-3b defect 5: live permission statuses for tappable rows.
     val notificationPermissionStatus: String = "unknown",
-    val fullScreenIntentStatus: String = "unknown"
+    val fullScreenIntentStatus: String = "unknown",
+    // Round 11: user-level notification state (NotificationManagerCompat —
+    // works on every API level, unlike the API 33+ checkSelfPermission row).
+    // Drives the Alarms-section visibility warning when notifications are off.
+    val notificationsEnabled: Boolean = true
 )
 
 @HiltViewModel
@@ -2772,7 +2776,8 @@ class SettingsViewModel @Inject constructor(
                 alarmPermissionStatus = readAlarmPermissionStatus(),
                 alarmPermissionHint = readAlarmPermissionHint(),
                 notificationPermissionStatus = readNotificationPermissionStatus(),
-                fullScreenIntentStatus = readFullScreenIntentStatus()
+                fullScreenIntentStatus = readFullScreenIntentStatus(),
+                notificationsEnabled = readNotificationsEnabled()
             )
         }
         .combine(ollamaRemoteModelsState) { ui, models -> ui.copy(ollamaRemoteModels = models) }
@@ -2787,7 +2792,8 @@ class SettingsViewModel @Inject constructor(
                 alarmPermissionStatus = readAlarmPermissionStatus(),
                 alarmPermissionHint = readAlarmPermissionHint(),
                 notificationPermissionStatus = readNotificationPermissionStatus(),
-                fullScreenIntentStatus = readFullScreenIntentStatus()
+                fullScreenIntentStatus = readFullScreenIntentStatus(),
+                notificationsEnabled = readNotificationsEnabled()
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
@@ -2831,6 +2837,12 @@ class SettingsViewModel @Inject constructor(
         } else {
             "not_required"
         }
+
+    /** Round 11: user-level notification state on every API level (covers the
+     *  API 33+ POST_NOTIFICATIONS runtime permission AND the user's
+     *  notification toggle below that). Drives the Alarms-section warning. */
+    private fun readNotificationsEnabled(): Boolean =
+        androidx.core.app.NotificationManagerCompat.from(appContext).areNotificationsEnabled()
 
     init {
         viewModelScope.launch {

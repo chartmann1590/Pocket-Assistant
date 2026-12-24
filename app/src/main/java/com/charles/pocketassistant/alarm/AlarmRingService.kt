@@ -16,6 +16,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.charles.pocketassistant.R
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import com.charles.pocketassistant.ui.MainActivity
@@ -171,6 +172,38 @@ class AlarmRingService : android.app.Service() {
         // Round-3b defect 6: full 32-bit hash (not a 0xFFF mask) so two tasks
         // can never collide on the foreground notification id.
         startForeground(NOTIFICATION_ID_BASE + taskId.hashCode(), notification)
+
+        // Round 11: when notifications are disabled the ring notification
+        // cannot be delivered (no heads-up, no full-screen intent UI) — the
+        // user only hears the alarm with no visible way to act. Decide the
+        // presentation up front and, when nothing can present, launch
+        // AlarmActivity directly. Same intent shape as the FSI PendingIntent
+        // (data pocketalarm://alarm/<taskId> + extras + NEW_TASK), so
+        // onNewIntent replaces a task already on screen instead of stacking.
+        val notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        val channelImportance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java)
+                .getNotificationChannel(CHANNEL_ID)?.importance ?: NotificationManager.IMPORTANCE_HIGH
+        } else {
+            NotificationManager.IMPORTANCE_HIGH
+        }
+        val fullScreenAllowed = AlarmActivity.canShowFullScreen(this)
+        val plan = AlarmPresentation.decide(notificationsEnabled, channelImportance, fullScreenAllowed)
+        if (plan == AlarmPresentation.Plan.DIRECT_ACTIVITY) {
+            Log.w(TAG, "Notifications disabled for task $taskId; launching alarm activity directly (no notification UI possible)")
+            try {
+                val directIntent = Intent(this, AlarmActivity::class.java).apply {
+                    data = android.net.Uri.parse("pocketalarm://alarm/$taskId")
+                    putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                    putExtra(AlarmReceiver.EXTRA_TITLE, title)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(directIntent)
+            } catch (e: Exception) {
+                // Best effort — the ring (sound/vibration) keeps going either way.
+                Log.e(TAG, "Direct alarm activity launch failed for task $taskId", e)
+            }
+        }
 
         startSoundAndVibration()
         scheduleAutoStop()

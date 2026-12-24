@@ -84,6 +84,7 @@ import android.webkit.WebViewClient
 import com.charles.pocketassistant.R
 import com.charles.pocketassistant.ai.local.ModelConfig
 import com.charles.pocketassistant.ai.prompt.PromptFactory
+import com.charles.pocketassistant.alarm.AlarmPresentation
 import com.charles.pocketassistant.ui.SettingsViewModel
 import com.charles.pocketassistant.ui.UpdateCheckUiState
 import com.charles.pocketassistant.ui.components.SimpleInput
@@ -501,6 +502,51 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                             exactAlarmLauncher.launch(intent)
                         }
                     )
+                }
+                // Round 11: alarms on but notifications disabled means an alarm
+                // can ring with no visible UI (heads-up suppressed; FSI can be
+                // denied). Warn and offer the direct route to notification settings.
+                if (AlarmPresentation.shouldShowAlarmVisibilityWarning(
+                        state.alarmEnabled,
+                        state.notificationsEnabled
+                    )
+                ) {
+                    Card(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                            exactAlarmLauncher.launch(intent)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.settings_alarm_notifications_warning),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    stringResource(R.string.settings_alarm_notifications_warning_summary),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                stringResource(R.string.settings_open_notification_settings),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 
