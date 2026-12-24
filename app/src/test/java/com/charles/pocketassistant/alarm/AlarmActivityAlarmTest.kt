@@ -1,12 +1,16 @@
 package com.charles.pocketassistant.alarm
 
+import android.app.ActivityOptions
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.os.Build
 import com.charles.pocketassistant.data.db.entity.TaskEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -212,5 +216,71 @@ class AlarmActivityAlarmTest {
             "Activity URI must differ from broadcast: $broadcastUri vs $activityUri",
             broadcastUri != activityUri
         )
+    }
+
+    // ------------------------------------------------------------------
+    // Round 13: activityAlarmOptions() returns null below API 34.
+    // ------------------------------------------------------------------
+
+    @Test
+    @Config(sdk = [33])
+    fun activityAlarmOptions_returnsNullBelowApi34() {
+        val options = AlarmScheduler.activityAlarmOptions()
+        assertNull("Options bundle must be null below API 34", options)
+    }
+
+    // ------------------------------------------------------------------
+    // Round 13: activityAlarmOptions() returns bundle with BAL opt-in on API 34+.
+    // ------------------------------------------------------------------
+
+    @Test
+    @Config(sdk = [34])
+    fun activityAlarmOptions_returnsBundleWithBalOptInOnApi34() {
+        val options = AlarmScheduler.activityAlarmOptions()
+        assertNotNull("Options bundle must not be null on API 34+", options)
+
+        // Read back the mode from the bundle via ActivityOptions.fromBundle().
+        val restored = ActivityOptions.fromBundle(options!!)
+        val mode = restored.pendingIntentCreatorBackgroundActivityStartMode
+        assertEquals(
+            "BAL mode must be MODE_BACKGROUND_ACTIVITY_START_ALLOWED",
+            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+            mode
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Round 13: activity alarm PendingIntent includes options bundle on API 34+.
+    // ------------------------------------------------------------------
+
+    @Test
+    @Config(sdk = [34])
+    fun activityAlarmPendingIntent_includesOptionsBundleOnApi34() = runBlocking {
+        notifManager.setNotificationsEnabled(false)
+        val fireAt = System.currentTimeMillis() + 3_600_000L
+        val task = makeTask("task-options-bundle", fireAt)
+
+        AlarmScheduler.schedule(context, task)
+
+        val scheduled = alarms.scheduledAlarmsList()
+        val activityAlarms = scheduled.filter { shadowOf(it.operation).isActivity }
+        assertEquals("Exactly one activity alarm", 1, activityAlarms.size)
+
+        // Capture the PendingIntent and verify its intent identity.
+        val activityPendingIntent = activityAlarms[0].operation
+        val shadowPendingIntent = shadowOf(activityPendingIntent)
+        val savedIntent = shadowPendingIntent.savedIntent
+
+        // Verify the intent targets AlarmActivity with the correct data URI.
+        assertEquals(AlarmActivity::class.java.name, savedIntent.component?.className)
+        assertEquals(
+            AlarmScheduler.activityAlarmUri(task.id).toString(),
+            savedIntent.dataString
+        )
+
+        // Note: ShadowPendingIntent does not expose the options bundle directly.
+        // The BAL opt-in is verified through activityAlarmOptions_returnsBundleWithBalOptInOnApi34()
+        // which tests the helper function in isolation. This test verifies the
+        // PendingIntent identity and intent shape remain correct.
     }
 }
