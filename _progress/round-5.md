@@ -1,6 +1,6 @@
 # Round 5 — Spanish: string extraction, values-es, per-app locale, Spanish AI task commands (checklist D)
 
-Status: in_progress
+Status: complete (all items 1-5 done, gate green, pushed, CI green)
 Start: 2026-12-23, head f032561 (round-4s complete). Branch: laura/offline-ai-tasks. One push at the end.
 
 ## Plan (in order, commit after each numbered group)
@@ -146,7 +146,5 @@ Final sweep of remaining hardcoded literals in app sources:
 - No new device testing required for item 5 (honesty verification, no code changes).
 
 ## CI (filled at end)
-- Workflow run ID: 51480818330
-- Status: completed, conclusion: success
-- Branch: laura/offline-ai-tasks
-- Commit: 598f91d (pushed 2026-12-24)
+- Push 1 (commit 598f91d, 2026-12-24): workflow "Build and release" run 51480818330 — completed, conclusion: success.
+- Push 2 (commit 6976b68, progress-file update): workflows run 51481891577 (Build and release) and 51481891481 (Tests) — both completed, conclusion: success.
