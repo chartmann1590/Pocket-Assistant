@@ -1654,6 +1654,25 @@ class AssistantViewModel @Inject constructor(
         strings: com.charles.pocketassistant.ai.tasks.BulkStrings
     ): String = Companion.bulkPreviewCardText(reply, summary, resolvedOps, strings)
 
+    /**
+     * Round 7 Part 0: Render stored undo feedback from its structured
+     * "key|count" description (e.g. "bulk_undo_desc|3"). Legacy snapshots with a
+     * plain English description degrade gracefully: shown as-is. The parse step is
+     * shared with the tests via [BulkTaskApplier.parseUndoDescription].
+     */
+    internal fun renderUndoFeedback(appContext: android.content.Context, description: String): String {
+        val parsed = BulkTaskApplier.parseUndoDescription(description)
+        if (parsed == null) {
+            // Legacy snapshot: plain English description, shown as-is (backward compat).
+            return description
+        }
+        val (key, count) = parsed
+        return when (key) {
+            BulkTaskApplier.UNDO_DESC_KEY_BULK -> appContext.getString(R.string.bulk_undone_bulk, count)
+            else -> description
+        }
+    }
+
     private fun isLocalModelFailure(reply: String): Boolean =
         reply.startsWith("Local model failed") ||
             reply.startsWith("Local model is not installed") ||
@@ -1820,7 +1839,7 @@ class AssistantViewModel @Inject constructor(
                         com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, created)
                         action.copy(
                             status = AssistantActionStatus.CONFIRMED,
-                            feedback = "Task added."
+                            feedback = appContext.getString(R.string.feedback_task_added)
                         )
                     }
                     "create_reminder" -> {
@@ -1839,7 +1858,7 @@ class AssistantViewModel @Inject constructor(
                         reminderScheduler.schedule(reminderId, action.title, remindAt)
                         action.copy(
                             status = AssistantActionStatus.CONFIRMED,
-                            feedback = "Reminder added for ${AssistantDateTimeParser.formatForDisplay(remindAt)}."
+                            feedback = appContext.getString(R.string.feedback_reminder_added_for, AssistantDateTimeParser.formatForDisplay(remindAt))
                         )
                     }
                     else -> error("Unsupported assistant action.")
@@ -1900,8 +1919,9 @@ class AssistantViewModel @Inject constructor(
                 }
                 action.copy(
                     status = AssistantActionStatus.DISMISSED,
-                    // Round 6 Part 0: Localized undo feedback
-                    feedback = appContext.getString(R.string.bulk_undone_desc, snapshot.description),
+                    // Round 7 Part 0: Structured undo feedback (key|count), rendered from resources.
+                    // Legacy snapshots (plain English description) degrade gracefully.
+                    feedback = renderUndoFeedback(appContext, snapshot.description),
                     fallbackNote = ""
                 )
             }.getOrElse { error ->
@@ -2183,7 +2203,7 @@ class AssistantViewModel @Inject constructor(
                         )
                         taskRepository.addTask(created)
                         com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, created)
-                        action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Task added.")
+                        action.copy(status = AssistantActionStatus.CONFIRMED, feedback = appContext.getString(R.string.feedback_task_added))
                     }
                     "create_reminder" -> {
                         val remindAt = action.scheduledForMillis
@@ -2199,7 +2219,7 @@ class AssistantViewModel @Inject constructor(
                                 )
                             )
                             reminderScheduler.schedule(reminderId, action.title, remindAt)
-                            action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Reminder set.")
+                            action.copy(status = AssistantActionStatus.CONFIRMED, feedback = appContext.getString(R.string.feedback_reminder_set))
                         } else {
                             // No date — create as task instead
                             val fallbackTask = TaskEntity(
@@ -2213,10 +2233,10 @@ class AssistantViewModel @Inject constructor(
                             )
                             taskRepository.addTask(fallbackTask)
                             com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, fallbackTask)
-                            action.copy(status = AssistantActionStatus.CONFIRMED, feedback = "Added as task (no date given).")
+                            action.copy(status = AssistantActionStatus.CONFIRMED, feedback = appContext.getString(R.string.feedback_added_as_task))
                         }
                     }
-                    else -> action.copy(status = AssistantActionStatus.FAILED, feedback = "Unknown action type.")
+                    else -> action.copy(status = AssistantActionStatus.FAILED, feedback = appContext.getString(R.string.feedback_unknown_action))
                 }
             }.getOrElse { e ->
                 action.copy(status = AssistantActionStatus.FAILED, feedback = e.message ?: "Failed.")

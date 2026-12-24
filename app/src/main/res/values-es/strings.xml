@@ -38,6 +38,7 @@
     <string name="bulk_applied_count">Se aplicaron %1$d cambio(s).</string>
     <string name="bulk_undo_hint">Puedes deshacer esto.</string>
     <string name="bulk_undone_desc">Se deshizo %1$s.</string>
+    <string name="bulk_undone_bulk">Se deshizo la operación masiva que afecta %1$d tarea(s).</string>
     <string name="bulk_confirm_or_ignore">Confirma para aplicar, o ignora para descartar.</string>
     <string name="bulk_confirm_apply">Confirma para aplicar.</string>
     <string name="bulk_and_more">… y %1$d más.</string>
@@ -480,4 +481,9 @@
     <string name="rewards_entitled_title">Ya estás sin anuncios</string>
     <string name="rewards_entitled_desc">Tu suscripción o premium de por vida ya elimina todos los anuncios. Las recompensas por ver anuncios están desactivadas mientras estás sin anuncios; tus créditos existentes se conservan y puedes usarlos en cualquier momento.</string>
     <string name="rewards_entitled_button_disabled">Sin anuncios — no hay anuncios que ver</string>
+    <string name="feedback_task_added">Tarea añadida.</string>
+    <string name="feedback_reminder_added_for">Recordatorio programado para %1$s.</string>
+    <string name="feedback_reminder_set">Recordatorio programado.</string>
+    <string name="feedback_added_as_task">Añadido como tarea (sin fecha).</string>
+    <string name="feedback_unknown_action">Tipo de acción desconocido.</string>
 </resources>

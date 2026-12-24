@@ -92,15 +92,13 @@ class BulkTaskApplier(
         } catch (e: Exception) {
             return Result.failure(RuntimeException(e.message ?: "Apply failed; nothing was changed."))
         }
+        // Round 7 Part 0: Store structured data (verb + count), not English sentence.
+        val totalAffected = plan.ops.sumOf { it.targetIds.size }
         return Result.success(
             UndoSnapshot(
                 restoreRows = restoreRows,
                 createdIds = createdIds,
-                description = buildString {
-                    append("Undo bulk op: ")
-                    append(plan.ops.sumOf { it.targetIds.size })
-                    append(" task(s) affected")
-                }
+                description = "bulk_undo_desc|$totalAffected"
             )
         )
     }
@@ -298,6 +296,29 @@ class BulkTaskApplier(
         fun snapshotFromJson(value: String): UndoSnapshot? = runCatching {
             json.decodeFromString(UndoSnapshot.serializer(), value)
         }.getOrNull()
+
+        /**
+         * Round 7 Part 0: the structured undo-description marker stored in
+         * [UndoSnapshot.description] (format "key|count", e.g. "bulk_undo_desc|4").
+         * Parsed here so the render path and tests share one implementation.
+         * Returns null for legacy plain descriptions (no pipe) so callers can
+         * degrade gracefully by showing the stored text as-is.
+         */
+        const val UNDO_DESC_KEY_BULK = "bulk_undo_desc"
+
+        /**
+         * Round 7 Part 0: parse a stored undo description. Returns the key and
+         * count for structured "key|count" markers, or null when the description
+         * is a legacy plain string (rendered as-is by the caller).
+         */
+        fun parseUndoDescription(description: String?): Pair<String, Int>? {
+            if (description == null) return null
+            val pipe = description.indexOf('|')
+            if (pipe < 1) return null
+            val key = description.substring(0, pipe)
+            val count = description.substring(pipe + 1).toIntOrNull() ?: return null
+            return key to count
+        }
     }
 
     /**

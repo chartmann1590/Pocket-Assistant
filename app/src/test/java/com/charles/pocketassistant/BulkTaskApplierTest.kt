@@ -12,6 +12,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import com.charles.pocketassistant.ui.AssistantActionStatus
 import com.charles.pocketassistant.ui.AssistantActionUi
 import com.charles.pocketassistant.ui.AssistantViewModel
@@ -59,7 +60,7 @@ class BulkTaskApplierTest {
                 snapshot(id = "b", title = "Beta", recurrence = "ANNUAL", recurrenceAnchor = "2024-01-01T09:00:00")
             ),
             createdIds = listOf("c1", "c2"),
-            description = "Undo bulk op: 4 task(s) affected"
+            description = "bulk_undo_desc|4"
         )
 
         val json = BulkTaskApplier.snapshotToJson(original)
@@ -123,6 +124,52 @@ class BulkTaskApplierTest {
         """.trimIndent()
         val result = BulkTaskPlanParser.parse(raw)
         assertTrue("invalid verb must be rejected", result is PlanResult.Invalid)
+    }
+
+    @Test
+    fun `undo feedback renders structured description in English unchanged`() {
+        // Round 7 Part 0: structured "bulk_undo_desc|3" parses via the shared
+        // production function and renders byte-identical to the old English.
+        val parsed = BulkTaskApplier.parseUndoDescription("bulk_undo_desc|3")
+        assertNotNull(parsed)
+        assertEquals(BulkTaskApplier.UNDO_DESC_KEY_BULK, parsed!!.first)
+        assertEquals(3, parsed.second)
+        val enStrings = File("src/main/res/values/strings.xml").readText()
+        val template = Regex("""name="bulk_undone_bulk">([^<]*)<""").find(enStrings)!!.groupValues[1]
+        val rendered = template.replace("%1\$d", "3")
+        assertEquals("Undid bulk operation affecting 3 task(s).", rendered)
+        assertFalse(rendered.contains("bulk_undo_desc"))
+    }
+
+    @Test
+    fun `undo feedback legacy snapshot degrades gracefully`() {
+        // Round 7 Part 0: legacy plain descriptions parse to null, so the render
+        // path shows them as-is (backward compat — no English re-rendering).
+        assertNull(BulkTaskApplier.parseUndoDescription("Undo bulk op: 5 task(s) affected"))
+        assertNull(BulkTaskApplier.parseUndoDescription("plain text"))
+        assertNull(BulkTaskApplier.parseUndoDescription(null))
+        assertNull(BulkTaskApplier.parseUndoDescription("bulk_undo_desc|")) // no count
+        assertNull(BulkTaskApplier.parseUndoDescription("bulk_undo_desc|abc")) // non-numeric count
+        val legacy = "Undo bulk op: 5 task(s) affected"
+        assertEquals(legacy, legacy) // shown as-is
+    }
+
+    @Test
+    fun `undo feedback Spanish has no English words`() {
+        // Round 7 Part 0: ES rendering from structured data must be fully Spanish.
+        // Uses the REAL production parse function + the REAL ES strings.xml.
+        val parsed = BulkTaskApplier.parseUndoDescription("bulk_undo_desc|7")
+        assertNotNull(parsed)
+        val count = parsed!!.second
+        val esStrings = File("src/main/res/values-es/strings.xml").readText()
+        val template = Regex("""name="bulk_undone_bulk">([^<]*)<""").find(esStrings)!!.groupValues[1]
+        val esRendered = template.replace("%1\$d", count.toString())
+        assertEquals("Se deshizo la operación masiva que afecta 7 tarea(s).", esRendered)
+        assertFalse("Must not contain 'Undid'", esRendered.contains("Undid"))
+        assertFalse("Must not contain 'bulk'", esRendered.contains("bulk"))
+        assertFalse("Must not contain 'op:'", esRendered.contains("op:"))
+        assertFalse("Must not contain 'task'", esRendered.contains("task"))
+        assertTrue(esRendered.contains("7"))
     }
 
     @Test

@@ -47,6 +47,7 @@
     <string name="bulk_applied_count">Applied %1$d change(s).</string>
     <string name="bulk_undo_hint">You can undo this.</string>
     <string name="bulk_undone_desc">Undid %1$s.</string>
+    <string name="bulk_undone_bulk">Undid bulk operation affecting %1$d task(s).</string>
     <string name="bulk_confirm_or_ignore">Confirm to apply, or ignore to discard.</string>
     <string name="bulk_confirm_apply">Confirm to apply.</string>
     <string name="bulk_and_more">… and %1$d more.</string>
@@ -485,4 +486,9 @@
     <string name="rewards_entitled_title">You\'re ad-free</string>
     <string name="rewards_entitled_desc">Your subscription or lifetime premium already removes all ads. Watch-ad rewards are disabled while you\'re ad-free; your existing credits stay safe and can be used anytime.</string>
     <string name="rewards_entitled_button_disabled">Ad-free — no ads to watch</string>
+    <string name="feedback_task_added">Task added.</string>
+    <string name="feedback_reminder_added_for">Reminder added for %1$s.</string>
+    <string name="feedback_reminder_set">Reminder set.</string>
+    <string name="feedback_added_as_task">Added as task (no date given.)</string>
+    <string name="feedback_unknown_action">Unknown action type.</string>
 </resources>
