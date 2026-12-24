@@ -5,11 +5,9 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.work.WorkManager
-import com.charles.pocketassistant.BuildConfig
 import com.charles.pocketassistant.ai.parser.AiJsonParser
 import com.charles.pocketassistant.billing.BillingRepository
 import com.charles.pocketassistant.billing.EntitlementManager
-import com.charles.pocketassistant.billing.FakeBillingRepository
 import com.charles.pocketassistant.billing.PlayBillingRepository
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import com.charles.pocketassistant.data.db.PocketAssistantDatabase
@@ -133,16 +131,14 @@ object AppModule {
     @Provides @Singleton fun provideSettingsStore(@ApplicationContext context: Context) = SettingsStore(context)
 
     // --- Round 6: Play Billing (checklist F) ---
-    // Release builds bind PlayBillingRepository exclusively. FakeBillingRepository
-    // is provided ONLY in debug builds (BuildConfig guard below) so it can never
-    // ship enabled in release.
+    // Release builds bind PlayBillingRepository exclusively. The debug-only
+    // FakeBillingRepository now lives in the unit-test source set, so it is
+    // compiled out of every APK by construction (round 7: keeps fake $1.99 /
+    // $19.99 price strings out of the release dex).
     @Provides @Singleton
     fun provideBillingRepository(
         @ApplicationContext context: Context,
     ): BillingRepository {
-        if (BuildConfig.DEBUG) {
-            return FakeBillingRepository()
-        }
         val client = com.android.billingclient.api.BillingClient.newBuilder(context)
             .setListener(
                 com.android.billingclient.api.PurchasesUpdatedListener { _, _ ->
