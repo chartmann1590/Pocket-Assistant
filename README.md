@@ -32,7 +32,9 @@ After the first workflow run, enable **Settings → Pages → Build and deployme
 - **Neural semantic search** — MediaPipe Universal Sentence Encoder for natural language queries
 - **RAG assistant** — ask questions about your saved items; semantic search finds context, LLM generates answers
 - **Auto-extraction** — AI categorizes items as Bills, Messages, Appointments, or Notes and pulls out dates, amounts, and contacts
-- **Tasks & reminders** — extracted tasks with due dates and local reminder scheduling
+- **Tasks & reminders** — extracted tasks with due dates and local reminder scheduling; bulk edits (reschedule, complete, delete) with preview + undo
+- **Import/export** — lossless native JSON for tasks (exact times, recurrence, notes), plus ICS and CSV with clear in-app limits
+- **Spanish UI** — full interface and AI task commands in Spanish; switch in device or app settings
 - **Optional Ollama** — connect to a self-hosted Ollama server for more powerful models; AUTO mode tries remote first, falls back to local
 - **In-app update checker** — checks GitHub Releases on launch and shows a download banner when a newer APK is available; manual "Check now" in Settings
 - **Privacy by design** — no cloud backend, no telemetry; everything runs offline

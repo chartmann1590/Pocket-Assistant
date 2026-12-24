@@ -6,7 +6,9 @@ WHAT IT DOES
 • On-device AI — download a LiteRT-LM model once (Qwen 3 0.6B, Qwen 2.5 1.5B, Gemma 4 E2B, or Gemma 4 E4B) and the app summarizes, classifies, and extracts entities entirely offline. No account. No cloud call.
 • Neural semantic search — ask questions like "what's due next week" or "grocery receipts over 50 dollars" and a MediaPipe Universal Sentence Encoder finds the right items by meaning, not keyword.
 • RAG assistant — a built-in chat lets you ask questions about your saved items. The assistant retrieves relevant context from your pocket and answers with the local LLM.
-• Tasks and reminders — extracted action items land on a Tasks screen with due dates and local notifications. Reminders are scheduled on your phone, not in the cloud.
+• Tasks and reminders — extracted action items land on a Tasks screen with due dates and local notifications. Reminders are scheduled on your phone, not in the cloud. Manage many tasks at once with plain-language bulk edits (reschedule, complete, delete), always with a preview, confirmation, and undo.
+• Import and export — bring tasks in and move them out: lossless native JSON (exact times, recurrence, notes), plus ICS and CSV with clear in-app limits on what those formats cannot preserve.
+• Spanish included — the full interface and AI task commands work in Spanish. Switch language in your device or app settings.
 • Optional Ollama — bring your own self-hosted Ollama server if you want bigger models. AUTO mode tries your server first and falls back to the local model when it is unreachable.
 • In-app updates — the app checks GitHub Releases on launch and surfaces a banner when a newer build is available, so you never miss an update.
 
