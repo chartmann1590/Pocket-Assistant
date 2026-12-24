@@ -911,7 +911,7 @@ class AssistantViewModel @Inject constructor(
             strings: com.charles.pocketassistant.ai.tasks.BulkStrings
         ): String {
             val sb = StringBuilder()
-            val resolvedLine = summary.ifBlank { "Here is what I would change:" }
+            val resolvedLine = summary.ifBlank { strings.cardDefaultHeader() }
             sb.append(resolvedLine)
             val cap = 12
             if (resolvedOps.isNotEmpty()) {
@@ -922,11 +922,12 @@ class AssistantViewModel @Inject constructor(
                     sb.append('\n')
                 }
                 if (resolvedOps.size > cap) {
-                    sb.append("… and ").append(resolvedOps.size - cap).append(" more.\n")
+                    sb.append(strings.cardAndMore(resolvedOps.size - cap))
+                    sb.append('\n')
                 }
-                sb.append("Confirm to apply, or ignore to discard.")
+                sb.append(strings.cardConfirmOrIgnore())
             } else {
-                sb.append("Confirm to apply.")
+                sb.append(strings.cardConfirmApply())
             }
             return sb.toString().trimEnd()
         }
@@ -1565,15 +1566,12 @@ class AssistantViewModel @Inject constructor(
         val now = System.currentTimeMillis()
         // Round 6 Part 0: Use localized summary if available
         val strings = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext)
+        // Round 6c: Always use localized summary, not the persisted English one.
+        // ResolvedOp.summary is English (persisted for snapshot compatibility),
+        // but the card must display in the active locale.
         val summary = plan.ops.joinToString("; ") { op ->
-            // Round 6 Part 0: localized frame for the resolved op. ResolvedOp is
-            // not a BulkOp, so rebuild the payload the localized summary reads
-            // (title for the "create" case) and let it fall back to the
-            // persisted English summary when blank.
             val payload = com.charles.pocketassistant.ai.tasks.BulkOp(title = op.title)
-            op.summary.ifBlank {
-                BulkTaskExecutor.localizedSummaryFor(strings, op.verb, op.targetIds.size, payload)
-            }
+            BulkTaskExecutor.localizedSummaryFor(strings, op.verb, op.targetIds.size, payload)
         }
         val planJson = assistantJson.encodeToString(
             BulkTaskExecutor.ResolvedPlan.serializer(),
@@ -1597,7 +1595,29 @@ class AssistantViewModel @Inject constructor(
             fallbackNote = planJson,
             status = AssistantActionStatus.PROPOSED
         )
-        val cardText = bulkPreviewCardText(plan.reply, summary, plan.ops)
+        // Round 6c: Localize per-task change lines using BulkStrings.
+        // ResolvedOp.changes is English (persisted for snapshot compatibility),
+        // but the card must display in the active locale.
+        val allTasks = taskRepository.getAll()
+        val localizedOps = plan.ops.map { op ->
+            val targets = allTasks.filter { it.id in op.targetIds }
+            val localizedChanges = BulkTaskExecutor.localizedBuildChanges(
+                strings, op.verb,
+                com.charles.pocketassistant.ai.tasks.BulkOp(
+                    title = op.title,
+                    dueAt = op.dueAt,
+                    shiftDays = op.shiftDays,
+                    shiftWeeks = op.shiftWeeks,
+                    notes = op.notes,
+                    notesMode = op.notesMode,
+                    recurrence = op.recurrence
+                ),
+                targets,
+                now
+            )
+            op.copy(changes = localizedChanges)
+        }
+        val cardText = bulkPreviewCardText(plan.reply, summary, localizedOps, strings)
         // Round 4c: persist only and let the Room observer emit the row (the
         // round-4b hand-append crashed the chat with duplicate keys). The card
         // body now lists the per-task change lines the executor resolved so the
@@ -1623,6 +1643,16 @@ class AssistantViewModel @Inject constructor(
         summary: String,
         resolvedOps: List<BulkTaskExecutor.ResolvedOp>
     ): String = Companion.bulkPreviewCardText(reply, summary, resolvedOps)
+
+    /**
+     * Round 6c: Localized card body using BulkStrings from the active context.
+     */
+    internal fun bulkPreviewCardText(
+        reply: String,
+        summary: String,
+        resolvedOps: List<BulkTaskExecutor.ResolvedOp>,
+        strings: com.charles.pocketassistant.ai.tasks.BulkStrings
+    ): String = Companion.bulkPreviewCardText(reply, summary, resolvedOps, strings)
 
     private fun isLocalModelFailure(reply: String): Boolean =
         reply.startsWith("Local model failed") ||
@@ -1744,7 +1774,8 @@ class AssistantViewModel @Inject constructor(
                 }.getOrElse { error ->
                     action.copy(
                         status = AssistantActionStatus.FAILED,
-                        feedback = error.message ?: "Could not apply the bulk change."
+                        // Round 6c: Localized feedback
+                        feedback = error.message ?: com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext).feedbackCouldNotApplyBulk()
                     )
                 }
                 updateAction(messageId, actionId) { bulkUpdated }
@@ -1816,7 +1847,8 @@ class AssistantViewModel @Inject constructor(
             }.getOrElse { error ->
                 action.copy(
                     status = AssistantActionStatus.FAILED,
-                    feedback = error.message ?: "Could not apply this action."
+                    // Round 6c: Localized feedback
+                    feedback = error.message ?: com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext).feedbackCouldNotApplyAction()
                 )
             }
             updateAction(messageId, actionId) { updated }
@@ -1827,7 +1859,8 @@ class AssistantViewModel @Inject constructor(
     fun dismissAssistantAction(messageId: String, actionId: String) {
         updateAction(messageId, actionId) {
             if (it.status == AssistantActionStatus.PROPOSED || it.status == AssistantActionStatus.FAILED) {
-                it.copy(status = AssistantActionStatus.DISMISSED, feedback = "Dismissed.")
+                // Round 6c: Localized feedback
+                it.copy(status = AssistantActionStatus.DISMISSED, feedback = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext).feedbackDismissed())
             } else {
                 it
             }
@@ -1851,7 +1884,8 @@ class AssistantViewModel @Inject constructor(
         val snapshot = BulkTaskApplier.snapshotFromJson(action.fallbackNote)
         if (snapshot == null) {
             updateAction(messageId, actionId) {
-                it.copy(status = AssistantActionStatus.FAILED, feedback = "Undo data is missing or corrupt.")
+                // Round 6c: Localized feedback
+                it.copy(status = AssistantActionStatus.FAILED, feedback = com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext).feedbackUndoMissing())
             }
             return
         }
@@ -1873,7 +1907,8 @@ class AssistantViewModel @Inject constructor(
             }.getOrElse { error ->
                 action.copy(
                     status = AssistantActionStatus.FAILED,
-                    feedback = error.message ?: "Could not undo the bulk change."
+                    // Round 6c: Localized feedback
+                    feedback = error.message ?: com.charles.pocketassistant.ai.tasks.ContextBulkStrings(appContext).feedbackCouldNotUndoBulk()
                 )
             }
             updateAction(messageId, actionId) { undone }
