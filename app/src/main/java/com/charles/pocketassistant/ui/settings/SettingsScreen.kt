@@ -180,7 +180,7 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(profile.displayName, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${profile.tierLabel} - ${ModelConfig.formatSize(profile)}",
+                                    stringResource(if (profile.tierLabelResId != 0) profile.tierLabelResId else R.string.model_tier_lightweight) + " - " + ModelConfig.formatSize(profile),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -217,9 +217,23 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     }
                 }
                 if (state.localModelDownloadMessage.isNotBlank()) {
-                    Text(state.localModelDownloadMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val displayMessage = if (state.localModelDownloadMessageResId != 0) {
+                        stringResource(state.localModelDownloadMessageResId, state.localModelDownloadMessage)
+                    } else {
+                        state.localModelDownloadMessage
+                    }
+                    Text(displayMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    Text(ModelConfig.installSummary(selectedProfile), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val localizedTierLabel = if (selectedProfile.tierLabelResId != 0) {
+                        stringResource(selectedProfile.tierLabelResId)
+                    } else {
+                        selectedProfile.tierLabel
+                    }
+                    Text(
+                        ModelConfig.installSummary(selectedProfile, localizedTierLabel),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

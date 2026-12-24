@@ -46,6 +46,7 @@ import com.charles.pocketassistant.domain.model.StoredAssistantAction
 import com.charles.pocketassistant.ocr.OcrEngine
 import com.charles.pocketassistant.util.AssistantDateTimeParser
 import com.charles.pocketassistant.util.ReminderScheduler
+import com.charles.pocketassistant.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.util.Locale
@@ -182,7 +183,11 @@ class OnboardingViewModel @Inject constructor(
                     modelDownloadAuthToken = s.modelDownloadAuthToken,
                     downloadInProgress = s.localModelDownloadInProgress,
                     downloadStatusMessage = if (s.localModelDownloadMessage.isNotBlank()) {
-                        s.localModelDownloadMessage
+                        if (s.localModelDownloadMessageResId != 0) {
+                            getApplication<android.app.Application>().getString(s.localModelDownloadMessageResId, s.localModelDownloadMessage)
+                        } else {
+                            s.localModelDownloadMessage
+                        }
                     } else {
                         _state.value.downloadStatusMessage
                     },
@@ -216,7 +221,7 @@ class OnboardingViewModel @Inject constructor(
             modelRequiresToken = selectedProfile.requiresAuthToken,
             modelRepoUrl = selectedProfile.repoUrl,
             downloadProgress = 0,
-            downloadStatusMessage = ModelConfig.installSummary(selectedProfile)
+            downloadStatusMessage = ModelConfig.installSummary(selectedProfile, if (selectedProfile.tierLabelResId != 0) getApplication<android.app.Application>().getString(selectedProfile.tierLabelResId) else selectedProfile.tierLabel)
         )
     }
 
@@ -1306,7 +1311,10 @@ class AssistantViewModel @Inject constructor(
                 if (fallback != null) {
                     postBulkReply(question, threadId, userCreatedAt, fallback)
                 } else {
-                    postBulkReply(question, threadId, userCreatedAt, parsed.reason)
+                    // Round-5b defect 3: localize the failure reason by code so
+                    // es users never see a raw English parse error. The English
+                    // [message] is only a log/debug fallback.
+                    postBulkReply(question, threadId, userCreatedAt, bulkFailureMessage(parsed.code))
                 }
                 return true
             }
@@ -1357,6 +1365,23 @@ class AssistantViewModel @Inject constructor(
         )
         return BulkTaskExecutor.listAnswer(matched).ifBlank { "No matching tasks." }
     }
+
+    /**
+     * Round-5b defect 3: map a bulk-plan failure [code] to a localized string.
+     * The parser keeps honest English [PlanResult.Invalid.message] for logs and
+     * tests; the UI never shows it raw.
+     */
+    internal fun bulkFailureMessage(code: com.charles.pocketassistant.ai.tasks.PlanReason): String =
+        when (code) {
+            com.charles.pocketassistant.ai.tasks.PlanReason.NO_JSON ->
+                appContext.getString(R.string.bulk_plan_error_no_json)
+            com.charles.pocketassistant.ai.tasks.PlanReason.BAD_JSON ->
+                appContext.getString(R.string.bulk_plan_error_bad_json)
+            com.charles.pocketassistant.ai.tasks.PlanReason.NO_OPS ->
+                appContext.getString(R.string.bulk_plan_error_no_ops)
+            com.charles.pocketassistant.ai.tasks.PlanReason.INVALID_PLAN ->
+                appContext.getString(R.string.bulk_plan_error_invalid)
+        }
 
     /**
      * Round-4l: true when a bulk instruction is a pure list/show read (list
@@ -1463,7 +1488,9 @@ class AssistantViewModel @Inject constructor(
             scheduledForIso = "",
             scheduledForMillis = null,
             scheduledForLabel = "",
-            confirmationLabel = "Apply ${plan.totalAffected} change(s)",
+            confirmationLabel = appContext.getString(R.string.bulk_apply_prefix) +
+                " ${plan.totalAffected} " +
+                appContext.getString(R.string.bulk_apply_suffix),
             fallbackNote = planJson,
             status = AssistantActionStatus.PROPOSED
         )
@@ -2120,7 +2147,7 @@ class AssistantViewModel @Inject constructor(
     private fun introMessage() = AssistantMessage(
         id = "assistant-intro",
         role = "assistant",
-        text = "Ask about your recent items, extracted reminders, bills, or tasks.",
+        text = appContext.getString(R.string.assistant_intro_hint),
         createdAt = 0L
     )
 
@@ -2446,6 +2473,7 @@ data class SettingsUiState(
     val localModelPath: String = "",
     val localModelStorageMb: Long = 0,
     val localModelDownloadMessage: String = "",
+    val localModelDownloadMessageResId: Int = 0,
     val localModelDownloadInProgress: Boolean = false,
     val localModelDownloadProgress: Int = 0,
     val modelDownloadAuthToken: String = "",
@@ -2541,6 +2569,7 @@ class SettingsViewModel @Inject constructor(
                 localModelPath = if (actualInstalled) localModelManager.modelPathOrEmpty() else "",
                 localModelStorageMb = modelRepository.installedSizeMb(),
                 localModelDownloadMessage = downloadMessage.ifBlank { s.localModelDownloadMessage },
+                localModelDownloadMessageResId = s.localModelDownloadMessageResId,
                 localModelDownloadInProgress = downloadState.first || s.localModelDownloadInProgress,
                 localModelDownloadProgress = downloadState.second,
                 modelDownloadAuthToken = s.modelDownloadAuthToken,

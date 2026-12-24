@@ -172,8 +172,13 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             1 -> upcoming.size
                             else -> done.size
                         }
+                        val countRes = when (tab) {
+                            0 -> R.string.tasks_tab_count_today
+                            1 -> R.string.tasks_tab_count_upcoming
+                            else -> R.string.tasks_tab_count_done
+                        }
                         Text(
-                            stringResource(R.string.tasks_tab_count, count, tabs[tab].lowercase()),
+                            stringResource(countRes, count),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
