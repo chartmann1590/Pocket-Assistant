@@ -21,6 +21,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.charles.pocketassistant.ui.AppStateViewModel
+import com.charles.pocketassistant.ui.billing.PremiumScreen
 import com.charles.pocketassistant.ui.ImportViewModel
 import com.charles.pocketassistant.ui.ImportExportViewModel
 import com.charles.pocketassistant.ui.assistant.AssistantScreen
@@ -85,6 +86,7 @@ fun AppNav(
         composable("settings") { SettingsScreen(nav) }
         composable("more_apps") { MoreAppsScreen(nav) }
         composable("rewards") { RewardsScreen(nav) }
+        composable("premium") { PremiumScreen(nav) }
         composable("handwriting") {
             HandwritingScreen(
                 nav = nav,

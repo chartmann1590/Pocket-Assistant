@@ -438,4 +438,34 @@
     <string name="tasks_tab_today">Hoy</string>
     <string name="tasks_tab_upcoming">Próximas</string>
     <string name="tasks_title">Tareas</string>
+    <!-- Premium / Play Billing (round 6b) -->
+    <string name="premium_title">Premium</string>
+    <string name="premium_subtitle">Apoya la app y elimina los anuncios. Tus datos siguen siendo locales.</string>
+    <string name="premium_status_title">Tu estado</string>
+    <string name="premium_status_none">Plan gratuito — se muestran anuncios para apoyar el desarrollo.</string>
+    <string name="premium_status_credits">Créditos sin anuncios activos — no hay anuncios ahora.</string>
+    <string name="premium_status_subscriber">Suscriptor sin anuncios — ¡gracias!</string>
+    <string name="premium_status_lifetime">Premium de por vida — ¡gracias para siempre!</string>
+    <string name="premium_status_expired_grace">Suscripción finalizada — periodo de gracia sin anuncios.</string>
+    <string name="premium_status_held">Pago pendiente — los anuncios siguen activos hasta que se resuelva.</string>
+    <string name="premium_sub_title">Suscripción sin anuncios</string>
+    <string name="premium_sub_price">%1$s al mes</string>
+    <string name="premium_sub_desc">Elimina todos los anuncios (banners, intersticiales, recompensas, apertura). Se renueva mensualmente hasta que canceles.</string>
+    <string name="premium_sub_cancel">Cancela cuando quieras en Google Play → Suscripciones. Sin cargos por cancelación.</string>
+    <string name="premium_sub_buy">Suscribirse</string>
+    <string name="premium_lifetime_title">Premium de por vida</string>
+    <string name="premium_lifetime_price">%1$s pago único</string>
+    <string name="premium_lifetime_desc">Un pago, sin anuncios para siempre. Sin suscripción, sin renovación.</string>
+    <string name="premium_lifetime_buy">Comprar de por vida</string>
+    <string name="premium_cancel_sub_notice">Actualmente estás suscrito. Si compras la versión de por vida, cancela también tu suscripción en Google Play → Suscripciones para no pagar doble.</string>
+    <string name="premium_cancel_sub_ok">OK, la cancelaré</string>
+    <string name="premium_restore">Restaurar compras</string>
+    <string name="premium_restore_done">Compras restauradas.</string>
+    <string name="premium_restore_empty">No se encontraron compras para esta cuenta.</string>
+    <string name="premium_purchase_error">Error de compra: %1$s</string>
+    <string name="premium_prices_unavailable">Precios no disponibles. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="premium_thanks">¡Gracias por apoyar Pocket Assistant!</string>
+    <string name="rewards_entitled_title">Ya estás sin anuncios</string>
+    <string name="rewards_entitled_desc">Tu suscripción o premium de por vida ya elimina todos los anuncios. Las recompensas por ver anuncios están desactivadas mientras estás sin anuncios; tus créditos existentes se conservan y puedes usarlos en cualquier momento.</string>
+    <string name="rewards_entitled_button_disabled">Sin anuncios — no hay anuncios que ver</string>
 </resources>

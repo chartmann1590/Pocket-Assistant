@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import com.charles.pocketassistant.R
+import com.charles.pocketassistant.billing.EntitlementDecision
+import com.charles.pocketassistant.billing.EntitlementKind
 import com.charles.pocketassistant.ui.RewardTier
 import com.charles.pocketassistant.ui.RewardsViewModel
 
@@ -79,6 +81,12 @@ fun RewardsScreen(
     val remainingMinutes = (remainingMs / 60_000).toInt()
     val remainingHours = remainingMinutes / 60
     val remainingMins = remainingMinutes % 60
+
+    // Round 6b: premium entitlement (sub / lifetime) replaces the watch-ad card.
+    val entitlement = vm.entitlement.collectAsState()
+    val premiumKind = entitlement.value.kind
+    val isPremiumUser = entitlement.value.adFree &&
+        (premiumKind == EntitlementKind.SUBSCRIBER || premiumKind == EntitlementKind.LIFETIME)
 
     LaunchedEffect(snackbarMsg) {
         if (snackbarMsg.isNotBlank()) {
@@ -205,7 +213,52 @@ fun RewardsScreen(
                 }
             }
 
-            // ── Watch ad button ─────────────────────────────────────
+            // ── Watch ad button (hidden for premium users) ──────────
+            if (isPremiumUser) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                stringResource(R.string.rewards_entitled_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.rewards_entitled_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            enabled = false
+                        ) {
+                            Text(stringResource(R.string.rewards_entitled_button_disabled))
+                        }
+                    }
+                }
+            } else {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -265,6 +318,7 @@ fun RewardsScreen(
                         }
                     }
                 }
+            }
             }
 
             // ── Redeem tiers ────────────────────────────────────────

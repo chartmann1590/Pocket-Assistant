@@ -1,5 +1,6 @@
 package com.charles.pocketassistant.ui
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
 import android.util.Log
@@ -7,6 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.charles.pocketassistant.ads.AdManager
+import com.charles.pocketassistant.billing.BillingOutcome
+import com.charles.pocketassistant.billing.BillingRepository
+import com.charles.pocketassistant.billing.EntitlementDecision
+import com.charles.pocketassistant.billing.EntitlementKind
+import com.charles.pocketassistant.billing.EntitlementManager
+import com.charles.pocketassistant.billing.Products
 import com.charles.pocketassistant.ai.DirectAnswerEngine
 import com.charles.pocketassistant.ai.local.LocalLlmEngine
 import com.charles.pocketassistant.ai.local.LocalModelDownloadManager
@@ -2973,6 +2980,150 @@ class HandwritingViewModel @Inject constructor(
     }
 }
 
+// ── Premium / Play Billing (round 6b) ────────────────────────────────
+
+/** UI state for the premium screen. Prices come ONLY from Play (ProductOffer). */
+data class PremiumUiState(
+    val productsLoaded: Boolean = false,
+    /** Play-sourced formatted price for the monthly subscription (never hardcoded). */
+    val subscriptionPrice: String = "",
+    /** Play-sourced formatted price for the lifetime product. */
+    val lifetimePrice: String = "",
+    val entitlement: EntitlementDecision = EntitlementDecision(EntitlementKind.NONE, false, true),
+    val busy: Boolean = false,
+    val message: String = "",
+    /** Subscribed users who tap lifetime see the cancel-sub copy first. */
+    val showCancelSubNotice: Boolean = false,
+)
+
+@HiltViewModel
+class PremiumViewModel @Inject constructor(
+    private val repository: BillingRepository,
+    private val entitlementManager: EntitlementManager,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(PremiumUiState())
+    val state: StateFlow<PremiumUiState> = _state.asStateFlow()
+
+    /** Set by the purchase/restore flow, read by the screen to show a localized string. */
+    private var pendingMessageKind: PendingMessageKind? = null
+
+    private enum class PendingMessageKind { NONE, RESTORED, EMPTY, PARTIAL, THANKS }
+
+    init {
+        load()
+    }
+
+    init {
+        // Prime the entitlement state from cache at startup (never throws).
+        viewModelScope.launch { runCatching { entitlementManager.cachedDecision() } }
+    }
+
+    fun load() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, message = "")
+            runCatching {
+                val offers = repository.queryProducts()
+                val sub = offers.firstOrNull { it.productId == Products.SUBSCRIPTION }
+                val lifetime = offers.firstOrNull { it.productId == Products.LIFETIME }
+                val decision = entitlementManager.refreshIfNeeded()
+                _state.value = PremiumUiState(
+                    productsLoaded = sub != null || lifetime != null,
+                    subscriptionPrice = sub?.formattedPrice.orEmpty(),
+                    lifetimePrice = lifetime?.formattedPrice.orEmpty(),
+                    entitlement = decision,
+                    busy = false,
+                    message = "",
+                )
+            }.onFailure {
+                _state.value = _state.value.copy(busy = false, message = it.message ?: "")
+            }
+        }
+    }
+
+    fun buySubscription(activity: Activity) {
+        purchase(activity, Products.SUBSCRIPTION)
+    }
+
+    fun buyLifetime(activity: Activity) {
+        // Lifetime owners never see the monthly offer; a subscriber who taps
+        // lifetime gets the cancel-sub notice before the purchase flow opens.
+        val snapshot = _state.value.entitlement
+        if (snapshot.kind == EntitlementKind.SUBSCRIBER || snapshot.kind == EntitlementKind.EXPIRED_GRACE) {
+            _state.value = _state.value.copy(showCancelSubNotice = true)
+            return
+        }
+        purchase(activity, Products.LIFETIME)
+    }
+
+    fun dismissCancelSubNotice() {
+        _state.value = _state.value.copy(showCancelSubNotice = false)
+    }
+
+    fun restore() {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, message = "")
+            runCatching {
+                val purchases = repository.queryPurchases()
+                val decision = entitlementManager.refreshIfNeeded()
+                val acked = entitlementManager.acknowledgePending()
+                pendingMessageKind = when {
+                    purchases.isEmpty() -> PendingMessageKind.EMPTY
+                    !acked -> PendingMessageKind.PARTIAL
+                    else -> PendingMessageKind.RESTORED
+                }
+                _state.value = _state.value.copy(
+                    entitlement = decision,
+                    busy = false,
+                    message = "",
+                )
+            }.onFailure {
+                _state.value = _state.value.copy(busy = false, message = it.message ?: "")
+            }
+        }
+    }
+
+    private fun purchase(activity: Activity, productId: String) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = true, message = "")
+            val outcome = runCatching { repository.launchPurchase(activity, productId) }
+                .getOrElse { _state.value.copy(busy = false, message = it.message ?: ""); return@launch }
+            when (outcome) {
+                is BillingOutcome.Purchased -> {
+                    val decision = entitlementManager.refreshIfNeeded()
+                    entitlementManager.acknowledgePending()
+                    pendingMessageKind = PendingMessageKind.THANKS
+                    _state.value = _state.value.copy(
+                        entitlement = decision,
+                        busy = false,
+                        message = "",
+                    )
+                }
+                is BillingOutcome.UserCanceled -> {
+                    _state.value = _state.value.copy(busy = false, message = "")
+                }
+                is BillingOutcome.Error -> {
+                    _state.value = _state.value.copy(busy = false, message = outcome.message)
+                }
+            }
+        }
+    }
+
+    /** Consumed by the screen: returns the localized message for the last outcome, once. */
+    fun consumePendingMessage(): Int {
+        val kind = pendingMessageKind
+        pendingMessageKind = null
+        return when (kind) {
+            PendingMessageKind.RESTORED -> R.string.premium_restore_done
+            PendingMessageKind.EMPTY -> R.string.premium_restore_empty
+            PendingMessageKind.PARTIAL -> R.string.premium_restore_done
+            PendingMessageKind.THANKS -> R.string.premium_thanks
+            null, PendingMessageKind.NONE -> 0
+        }
+    }
+}
+
 // ── Rewards ─────────────────────────────────────────────────────────
 
 data class RewardTier(
@@ -2984,7 +3135,8 @@ data class RewardTier(
 @HiltViewModel
 class RewardsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
-    val adManager: AdManager
+    val adManager: AdManager,
+    private val entitlementManager: EntitlementManager,
 ) : ViewModel() {
 
     companion object {
@@ -2999,6 +3151,14 @@ class RewardsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.charles.pocketassistant.data.datastore.UserSettings())
 
     val rewardedReady = adManager.rewardedReady
+
+    init {
+        // Prime the cached entitlement decision at startup (never throws).
+        viewModelScope.launch { runCatching { entitlementManager.refreshIfNeeded() } }
+    }
+
+    /** Entitlement state (round 6b checklist E): premium users get honest copy. */
+    val entitlement = entitlementManager.state
 
     private val _snackbar = MutableStateFlow("")
     val snackbar: StateFlow<String> = _snackbar

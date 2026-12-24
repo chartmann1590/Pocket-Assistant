@@ -385,6 +385,9 @@
     <string name="model_tier_heavy">Heavy</string>
     <string name="settings_section_more_apps">More Apps</string>
     <string name="settings_section_ollama">Ollama Server</string>
+    <string name="settings_premium_title">Premium</string>
+    <string name="settings_premium_subtitle">Ad-free and lifetime options</string>
+    <string name="settings_premium_manage">Manage premium</string>
     <string name="settings_section_privacy">Privacy</string>
     <string name="settings_section_updates">Updates</string>
     <string name="settings_selected">Selected</string>
@@ -443,4 +446,34 @@
     <string name="tasks_tab_today">Today</string>
     <string name="tasks_tab_upcoming">Upcoming</string>
     <string name="tasks_title">Tasks</string>
+    <!-- Premium / Play Billing (round 6b) -->
+    <string name="premium_title">Premium</string>
+    <string name="premium_subtitle">Support the app and remove ads. Your data stays local.</string>
+    <string name="premium_status_title">Your status</string>
+    <string name="premium_status_none">Free plan — ads are shown to support development.</string>
+    <string name="premium_status_credits">Ad-free credits active — no ads right now.</string>
+    <string name="premium_status_subscriber">Ad-free subscriber — thank you!</string>
+    <string name="premium_status_lifetime">Lifetime premium — thank you forever!</string>
+    <string name="premium_status_expired_grace">Subscription ended — ad-free grace period.</string>
+    <string name="premium_status_held">Payment pending — ads stay on until it clears.</string>
+    <string name="premium_sub_title">Ad-free subscription</string>
+    <string name="premium_sub_price">%1$s per month</string>
+    <string name="premium_sub_desc">Removes all ads (banners, interstitials, rewarded, app-open). Auto-renews monthly until you cancel.</string>
+    <string name="premium_sub_cancel">Cancel anytime in Google Play → Subscriptions. No cancellation fees.</string>
+    <string name="premium_sub_buy">Subscribe</string>
+    <string name="premium_lifetime_title">Lifetime premium</string>
+    <string name="premium_lifetime_price">%1$s one-time</string>
+    <string name="premium_lifetime_desc">One payment, ad-free forever. No subscription, no renewal.</string>
+    <string name="premium_lifetime_buy">Buy lifetime</string>
+    <string name="premium_cancel_sub_notice">You are currently subscribed. If you buy lifetime, please also cancel your subscription in Google Play → Subscriptions so you are not charged twice.</string>
+    <string name="premium_cancel_sub_ok">OK, I\'ll cancel it</string>
+    <string name="premium_restore">Restore purchases</string>
+    <string name="premium_restore_done">Purchases restored.</string>
+    <string name="premium_restore_empty">No purchases found for this account.</string>
+    <string name="premium_purchase_error">Purchase failed: %1$s</string>
+    <string name="premium_prices_unavailable">Prices unavailable. Check your connection and try again.</string>
+    <string name="premium_thanks">Thank you for supporting Pocket Assistant!</string>
+    <string name="rewards_entitled_title">You\'re ad-free</string>
+    <string name="rewards_entitled_desc">Your subscription or lifetime premium already removes all ads. Watch-ad rewards are disabled while you\'re ad-free; your existing credits stay safe and can be used anytime.</string>
+    <string name="rewards_entitled_button_disabled">Ad-free — no ads to watch</string>
 </resources>
