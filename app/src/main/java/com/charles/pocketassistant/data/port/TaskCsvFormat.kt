@@ -76,14 +76,18 @@ object TaskCsvFormat {
      * on parse failure.
      *
      * Supports both new 13-column header and old 8-column header (for backward
-     * compatibility). The parser is character-level and handles multiline fields.
+     * compatibility). The parser is character-level and handles multiline fields:
+     * records are advanced by the true end of each record (just past its record
+     * terminator), never by physical lines, so a quoted field containing embedded
+     * newlines is consumed whole. Row numbers in error messages count RECORDS.
      */
     fun parse(csv: String): List<TaskEntity> {
         if (csv.isBlank()) throw ImportFormatException("Empty CSV")
         
-        // Parse header to determine format
-        val headerFields = splitCsvLine(csv, 0)
-        val headerLine = csv.substring(0, findLineEnd(csv, 0))
+        // Parse header record to determine format. The header is always a single
+        // physical line, but use the record end for consistency.
+        val header = splitCsvLine(csv, 0)
+        val headerLine = csv.substring(0, header.end)
         
         val isOldFormat = headerLine.trim() == OLD_HEADER
         val isNewFormat = headerLine.trim() == HEADER
@@ -94,22 +98,22 @@ object TaskCsvFormat {
         
         val expectedColumns = if (isOldFormat) OLD_HEADER_COLUMNS else HEADER_COLUMNS
         
-        // Parse data rows (start after header line)
+        // Parse data records (start after the header record's terminator).
         val out = ArrayList<TaskEntity>()
-        var lineIndex = findLineEnd(csv, 0)
+        var lineIndex = header.end
         var rowIndex = 0
         
         while (lineIndex < csv.length) {
-            val lineStart = lineIndex
-            val fields = splitCsvLine(csv, lineIndex)
+            val record = splitCsvLine(csv, lineIndex)
+            val fields = record.fields
             
             if (fields.size != expectedColumns) {
                 throw ImportFormatException("Row #$rowIndex has ${fields.size} fields (expected $expectedColumns)")
             }
             
-            // Find the end of this row (after the last field)
-            lineIndex = findLineEnd(csv, lineIndex)
-            if (lineIndex < csv.length) lineIndex++ // Skip newline
+            // Advance to just past this record's terminator (handles multiline
+            // quoted fields; a trailing empty line is skipped as an empty record).
+            lineIndex = record.end
             
             val task = if (isOldFormat) {
                 parseOldRow(fields, rowIndex)
@@ -247,9 +251,12 @@ object TaskCsvFormat {
      *
      * @param csv The full CSV string
      * @param start Starting position to parse from
-     * @return List of fields (with quotes still present for unescaping later)
+     * @return The fields of ONE full record (with quotes still present for
+     *   unescaping later) plus [CsvLineSplit.end]: the index just past the
+     *   record's terminator (CRLF or LF), or the end of the string when the
+     *   record has no trailing newline.
      */
-    private fun splitCsvLine(csv: String, start: Int): List<String> {
+    private fun splitCsvLine(csv: String, start: Int): CsvLineSplit {
         val out = ArrayList<String>()
         var i = start
         
@@ -277,14 +284,15 @@ object TaskCsvFormat {
                 if (i < csv.length && csv[i] == ',') {
                     i++
                 } else if (i < csv.length && (csv[i] == '\r' || csv[i] == '\n')) {
-                    // End of line, stop parsing
+                    // End of record: consume the terminator (CRLF or LF)
+                    i = findLineEnd(csv, i)
                     break
                 }
             } else {
                 // Unquoted field - parse until comma or end of line
                 while (i < csv.length && csv[i] != ',') {
                     if (csv[i] == '\r' || csv[i] == '\n') {
-                        // End of line, stop parsing
+                        // End of record, stop parsing
                         break
                     }
                     i++
@@ -294,14 +302,19 @@ object TaskCsvFormat {
                 if (i < csv.length && csv[i] == ',') {
                     i++
                 } else if (i < csv.length && (csv[i] == '\r' || csv[i] == '\n')) {
-                    // End of line, stop parsing
+                    // End of record: consume the terminator (CRLF or LF)
+                    i = findLineEnd(csv, i)
                     break
                 }
             }
         }
         
-        return out
+        return CsvLineSplit(out, i)
     }
+
+    /** One CSV record: its [fields] (quotes still present) and [end], the index
+     *  just past the record's terminator (CRLF or LF), or the end of the string. */
+    private data class CsvLineSplit(val fields: List<String>, val end: Int)
 }
 
 class TaskCsvImporter(private val repo: com.charles.pocketassistant.data.repository.TaskRepository) {
