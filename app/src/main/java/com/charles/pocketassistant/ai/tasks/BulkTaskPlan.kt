@@ -56,14 +56,36 @@ data class Selector(
     val indices: List<String> = emptyList()
 )
 
+/**
+ * Stable failure codes for [PlanResult.Invalid]. The UI maps these to
+ * localized strings; the [PlanResult.Invalid.message] stays English so
+ * logs/tests keep their existing assertions. Round-5b defect: Spanish
+ * users saw English-only failure reasons.
+ */
+enum class PlanReason {
+    /** The model's reply had no JSON block at all. */
+    NO_JSON,
+
+    /** The JSON block could not be decoded (malformed JSON). */
+    BAD_JSON,
+
+    /** The plan decoded but proposed no operations and no reply. */
+    NO_OPS,
+
+    /** The plan decoded but failed semantic validation (bad verb, selector, index, ...). */
+    INVALID_PLAN
+}
+
 /** Result of parsing + validating a raw model response. */
 sealed class PlanResult {
     /** Plan is valid; [plan] is ready for resolution + preview. */
     data class Valid(val plan: BulkTaskPlan) : PlanResult()
 
     /**
-     * Plan could not be parsed or validated. [reason] is user-facing and
-     * honest; NOTHING changes in the database.
+     * Plan could not be parsed or validated. [code] is a stable reason the UI
+     * localizes; [message] is the honest English detail (never shown raw to
+     * es users — the UI maps [code] to a localized string). NOTHING changes in
+     * the database.
      */
-    data class Invalid(val reason: String) : PlanResult()
+    data class Invalid(val code: PlanReason, val message: String) : PlanResult()
 }

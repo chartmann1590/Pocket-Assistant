@@ -250,7 +250,7 @@ class BulkTaskRecurrenceNoneNormalizationTest {
         assertTrue("found no few-shot examples in the prompt", matches.isNotEmpty())
         for (example in matches) {
             val result = BulkTaskPlanParser.parse(example)
-            val reason = (result as? PlanResult.Invalid)?.reason
+            val reason = (result as? PlanResult.Invalid)?.message
             assertTrue(
                 "example failed to parse: $example\nreason: $reason",
                 result is PlanResult.Valid

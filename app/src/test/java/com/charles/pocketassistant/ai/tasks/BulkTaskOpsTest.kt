@@ -125,7 +125,7 @@ class BulkTaskOpsTest {
         zone: ZoneId = ny,
     ): BulkTaskExecutor.ResolvedPlan {
         val plan = BulkTaskPlanParser.parse(raw)
-        assertTrue("Plan should be valid: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        assertTrue("Plan should be valid: ${(plan as? PlanResult.Invalid)?.message}", plan is PlanResult.Valid)
         val tasks = allTasks(db)
         val result = BulkTaskExecutor.preview((plan as PlanResult.Valid).plan, tasks, emptyList(), nowMillis, zone.id)
         assertTrue("Preview should succeed: ${result.exceptionOrNull()?.message}", result.isSuccess)
@@ -488,7 +488,7 @@ class BulkTaskOpsTest {
         assertTrue("found no few-shot examples in the prompt", matches.isNotEmpty())
         for (example in matches) {
             val result = com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(example)
-            val reason = (result as? PlanResult.Invalid)?.reason
+            val reason = (result as? PlanResult.Invalid)?.message
             assertTrue(
                 "example failed to parse: $example\nreason: $reason",
                 result is PlanResult.Valid
@@ -657,7 +657,7 @@ class BulkTaskOpsTest {
             {"verb":"complete","targets":[{"selector":"T1","text":"Task 1: review item 1"},{"selector":"T2","text":"Task 2: review item 2"}]}
             """.trimIndent()
         )
-        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.message}", plan is PlanResult.Valid)
         val valid = plan as PlanResult.Valid
         val target = valid.plan.ops.single().targets.first()
         // Index-shaped selector folded into indices; selector and text BOTH cleared.
@@ -697,7 +697,7 @@ class BulkTaskOpsTest {
             {"verb":"complete","targets":[{"selector":"T1","text":"WRONG name"},{"selector":"T2","text":"Task 2: review item 2"}]}
             """.trimIndent()
         )
-        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.message}", plan is PlanResult.Valid)
         val valid = plan as PlanResult.Valid
         
         // Verify text was cleared for both targets.
@@ -729,7 +729,7 @@ class BulkTaskOpsTest {
         val plan = BulkTaskPlanParser.parse(
             """{"verb":"complete","targets":[{"selector":"T1","text":"Task 1: review item 1"}]}"""
         )
-        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.reason}", plan is PlanResult.Valid)
+        assertTrue("Plan should be valid, got: ${(plan as? PlanResult.Invalid)?.message}", plan is PlanResult.Valid)
         val valid = plan as PlanResult.Valid
         val result = BulkTaskExecutor.preview(
             valid.plan,

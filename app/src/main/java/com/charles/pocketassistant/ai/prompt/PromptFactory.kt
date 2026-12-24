@@ -371,6 +371,11 @@ ${if (includeCandidates) """Candidates: T1 Pagar recibo de luz (vencida, due 202
 Output: {"reply":"Marcando las 2 tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
 """ else """Output: {"reply":"Marcando las tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
 """}
+User: "marca todas las tareas R4Zebra como completadas"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marcando 3 tareas R4Zebra como completadas.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Marcando tareas R4Zebra como completadas.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+"""}
 User: "move everything about the dentist to next Friday 9am" / "mueve todo lo del dentista al viernes que viene a las 9"
 ${if (includeCandidates) """Candidates: T1 Dentist cleaning (due 2026-12-22T10:00), T2 Dental insurance call (due 2027-01-05T09:30)
 Output: {"reply":"Moving 2 dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist"}],"dueAt":"2026-12-25T09:00"}]}

@@ -31,6 +31,7 @@ object BulkTaskPlanParser {
 
     fun parse(raw: String): PlanResult {
         val block = extractJsonBlock(raw.trim()) ?: return PlanResult.Invalid(
+            PlanReason.NO_JSON,
             "The model's reply did not contain JSON. Nothing was changed."
         )
         return try {
@@ -52,6 +53,7 @@ object BulkTaskPlanParser {
             // Genuinely malformed JSON (or a bare op that failed even the
             // BulkOp decode): honest failure, never a raw parse error on screen.
             PlanResult.Invalid(
+                PlanReason.BAD_JSON,
                 "Could not read the model's plan (${e.message?.take(80)}). Nothing was changed."
             )
         }
@@ -105,12 +107,16 @@ object BulkTaskPlanParser {
             // model's honest answer), not an error. Empty ops with an empty
             // reply stays invalid (nothing usable at all).
             if (plan.reply.isBlank()) {
-                return PlanResult.Invalid("The model proposed no operations. Nothing was changed.")
+                return PlanResult.Invalid(
+                    PlanReason.NO_OPS,
+                    "The model proposed no operations. Nothing was changed."
+                )
             }
             return PlanResult.Valid(plan)
         }
         if (plan.ops.size > MAX_OPS) {
             return PlanResult.Invalid(
+                PlanReason.INVALID_PLAN,
                 "The plan has ${plan.ops.size} operations; the limit is $MAX_OPS. Nothing was changed."
             )
         }
@@ -121,21 +127,27 @@ object BulkTaskPlanParser {
             val verb = op.verb.trim().lowercase()
             if (verb !in VALID_VERBS) {
                 return PlanResult.Invalid(
+                    PlanReason.INVALID_PLAN,
                     "Operation ${i + 1} has unknown verb \"${op.verb}\". Nothing was changed."
                 )
             }
             when (verb) {
                 "create" -> {
                     if (op.title.isBlank()) {
-                        return PlanResult.Invalid("Operation ${i + 1} (create) has no title. Nothing was changed.")
+                        return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
+                            "Operation ${i + 1} (create) has no title. Nothing was changed."
+                        )
                     }
                     if (op.dueAt.isNotBlank() && parseIsoLocal(op.dueAt) == null) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} has unparseable dueAt \"${op.dueAt}\". Nothing was changed."
                         )
                     }
                     if (op.recurrence.isNotBlank() && op.recurrence.trim().lowercase() !in VALID_RECURRENCES) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} has unknown recurrence \"${op.recurrence}\". Nothing was changed."
                         )
                     }
@@ -143,6 +155,7 @@ object BulkTaskPlanParser {
                 "complete", "reopen", "delete" -> {
                     if (op.targets.isEmpty()) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} ($verb) has no targets. Nothing was changed."
                         )
                     }
@@ -150,6 +163,7 @@ object BulkTaskPlanParser {
                 "list" -> {
                     if (op.targets.isEmpty()) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (list) has no targets. Nothing was changed."
                         )
                     }
@@ -159,6 +173,7 @@ object BulkTaskPlanParser {
                         op.shiftDays != null || op.shiftWeeks != null || op.recurrence.isNotBlank()
                     ) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (list) cannot carry changes; use edit/reschedule. Nothing was changed."
                         )
                     }
@@ -166,6 +181,7 @@ object BulkTaskPlanParser {
                 "reschedule" -> {
                     if (op.targets.isEmpty()) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (reschedule) has no targets. Nothing was changed."
                         )
                     }
@@ -173,26 +189,31 @@ object BulkTaskPlanParser {
                     val hasShift = op.shiftDays != null || op.shiftWeeks != null
                     if (!hasDue && !hasShift) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (reschedule) has neither dueAt nor a shift. Nothing was changed."
                         )
                     }
                     if (hasDue && hasShift) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (reschedule) has both dueAt and a shift; pick one. Nothing was changed."
                         )
                     }
                     if (hasDue && parseIsoLocal(op.dueAt) == null) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} has unparseable dueAt \"${op.dueAt}\". Nothing was changed."
                         )
                     }
                     if (op.shiftDays != null && (op.shiftDays == 0 || kotlin.math.abs(op.shiftDays) > 3660)) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} shiftDays ${op.shiftDays} is out of range (-3660..3660, non-zero). Nothing was changed."
                         )
                     }
                     if (op.shiftWeeks != null && (op.shiftWeeks == 0 || kotlin.math.abs(op.shiftWeeks) > 520)) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} shiftWeeks ${op.shiftWeeks} is out of range (-520..520, non-zero). Nothing was changed."
                         )
                     }
@@ -200,22 +221,26 @@ object BulkTaskPlanParser {
                 "edit" -> {
                     if (op.targets.isEmpty()) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (edit) has no targets. Nothing was changed."
                         )
                     }
                     val hasChange = op.title.isNotBlank() || op.notes.isNotBlank() || op.recurrence.isNotBlank()
                     if (!hasChange) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} (edit) changes nothing. Nothing was changed."
                         )
                     }
                     if (op.notesMode.trim().lowercase() !in VALID_NOTES_MODES) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} has unknown notesMode \"${op.notesMode}\". Nothing was changed."
                         )
                     }
                     if (op.recurrence.isNotBlank() && op.recurrence.trim().lowercase() !in VALID_RECURRENCES) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1} has unknown recurrence \"${op.recurrence}\". Nothing was changed."
                         )
                     }
@@ -227,6 +252,7 @@ object BulkTaskPlanParser {
                     val err = validateTarget(target)
                     if (err != null) {
                         return PlanResult.Invalid(
+                            PlanReason.INVALID_PLAN,
                             "Operation ${i + 1}, target ${t + 1}: $err Nothing was changed."
                         )
                     }
