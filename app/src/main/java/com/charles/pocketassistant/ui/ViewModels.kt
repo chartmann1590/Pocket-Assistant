@@ -187,7 +187,18 @@ class OnboardingViewModel @Inject constructor(
                         if (s.localModelDownloadMessageResId != 0) {
                             getApplication<android.app.Application>().getString(s.localModelDownloadMessageResId, s.localModelDownloadMessage)
                         } else {
-                            s.localModelDownloadMessage
+                            // Round 5c defect 3: legacy installs persisted the raw English
+                            // "downloaded successfully" string with resId=0.
+                            val legacyProfile = ModelConfig.profiles.firstOrNull { profile ->
+                                s.localModelDownloadMessage == "${profile.displayName} downloaded successfully."
+                            }
+                            if (legacyProfile != null) {
+                                getApplication<android.app.Application>().getString(
+                                    R.string.download_success, legacyProfile.displayName
+                                )
+                            } else {
+                                s.localModelDownloadMessage
+                            }
                         }
                     } else {
                         _state.value.downloadStatusMessage
@@ -2600,6 +2611,28 @@ class SettingsViewModel @Inject constructor(
             val s = values.first
             val dataToolsMessage = values.second
             val downloadState = values.third
+            // Round 5c defect 3: legacy installs persisted the raw English
+            // "downloaded successfully" string with resId=0. Detect the pattern
+            // at read time so the UI can show the localized resource instead.
+            // The message is rewritten to just the display name so the format
+            // arg passed to stringResource(download_success, displayName) is correct.
+            val effectiveMessage = downloadMessage.ifBlank { s.localModelDownloadMessage }
+            val effectiveResId = s.localModelDownloadMessageResId
+            val legacyProfile = if (effectiveResId == 0 && effectiveMessage.isNotBlank()) {
+                ModelConfig.profiles.firstOrNull { profile ->
+                    effectiveMessage == "${profile.displayName} downloaded successfully."
+                }
+            } else null
+            val finalMessage = if (legacyProfile != null) {
+                legacyProfile.displayName
+            } else {
+                effectiveMessage
+            }
+            val finalResId = if (legacyProfile != null) {
+                R.string.download_success
+            } else {
+                effectiveResId
+            }
             SettingsUiState(
                 aiMode = s.aiMode.name,
                 selectedLocalModelId = s.selectedLocalModelId,
@@ -2607,8 +2640,8 @@ class SettingsViewModel @Inject constructor(
                 localModelVersion = s.localModelVersion,
                 localModelPath = if (actualInstalled) localModelManager.modelPathOrEmpty() else "",
                 localModelStorageMb = modelRepository.installedSizeMb(),
-                localModelDownloadMessage = downloadMessage.ifBlank { s.localModelDownloadMessage },
-                localModelDownloadMessageResId = s.localModelDownloadMessageResId,
+                localModelDownloadMessage = finalMessage,
+                localModelDownloadMessageResId = finalResId,
                 localModelDownloadInProgress = downloadState.first || s.localModelDownloadInProgress,
                 localModelDownloadProgress = downloadState.second,
                 modelDownloadAuthToken = s.modelDownloadAuthToken,
