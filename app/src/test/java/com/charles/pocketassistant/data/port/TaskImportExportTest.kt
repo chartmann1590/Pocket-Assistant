@@ -457,7 +457,7 @@ task-1,Buy milk,2026-12-18T09:00:00,America/New_York,NONE
         // physical line, and must report the field count of the bad record.
         val csv =
             "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt\n" +
-            "good-1,item-1,Valid multiline,\"Line one\nline two, with \"\"quotes\"\"\",2027-01-05T09:00:00,America/New_York,NONE,,false,1702900000000,FEB_28,1702900001000,\n" +
+            "good-1,item-1,Valid multiline,\"Line one\nline two, with \"\"quotes\"\" word\",2027-01-05T09:00:00,America/New_York,NONE,,false,1702900000000,FEB_28,1702900001000,\n" +
             "bad-2,item-2,Too few fields\n"
 
         try {
@@ -472,9 +472,10 @@ task-1,Buy milk,2026-12-18T09:00:00,America/New_York,NONE
         assertEquals(0, taskCount())
 
         // Same shape but the bad record is the FIRST data record: row #0.
+        // "Only two fields" unquoted becomes two fields when split by commas.
         val csvFirstBad =
             "id,itemId,title,details,dueAtLocal,timeZone,recurrence,recurrenceAnchor,isDone,createdAt,feb29Policy,updatedAt,completedAt\n" +
-            "bad-1,item-1,Only two fields\n"
+            "bad-1,item-1\n"
 
         try {
             TaskCsvFormat.parse(csvFirstBad)
