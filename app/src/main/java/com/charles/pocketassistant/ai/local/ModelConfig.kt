@@ -3,6 +3,7 @@ package com.charles.pocketassistant.ai.local
 data class LocalModelProfile(
     val id: String,
     val tierLabel: String,
+    val tierLabelResId: Int = 0,
     val displayName: String,
     val shortDescription: String,
     val remoteUrl: String,
@@ -32,6 +33,7 @@ object ModelConfig {
         LocalModelProfile(
             id = "qwen3_0_6b",
             tierLabel = "Lightweight",
+            tierLabelResId = com.charles.pocketassistant.R.string.model_tier_lightweight,
             displayName = "Qwen3 0.6B",
             shortDescription = "Fastest and easiest install. Best default for small downloads and lower-RAM phones.",
             remoteUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
@@ -45,6 +47,7 @@ object ModelConfig {
         LocalModelProfile(
             id = "qwen25_1_5b_instruct",
             tierLabel = "Medium",
+            tierLabelResId = com.charles.pocketassistant.R.string.model_tier_medium,
             displayName = "Qwen 2.5 1.5B Instruct",
             shortDescription = "Better answer quality than the lightweight option while still fitting comfortably on a phone.",
             remoteUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
@@ -84,6 +87,7 @@ object ModelConfig {
         LocalModelProfile(
             id = "gemma3n_e2b",
             tierLabel = "Heavy",
+            tierLabelResId = com.charles.pocketassistant.R.string.model_tier_heavy,
             displayName = "Gemma 3n E2B",
             shortDescription = "Most capable on-device option here. Largest download and requires a Hugging Face token with Gemma access.",
             remoteUrl = "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm/resolve/main/gemma-3n-E2B-it-int4.litertlm",
@@ -132,8 +136,8 @@ object ModelConfig {
         }
     }
 
-    fun installSummary(profile: LocalModelProfile): String = buildString {
-        append(profile.tierLabel)
+    fun installSummary(profile: LocalModelProfile, localizedTierLabel: String? = null): String = buildString {
+        append(localizedTierLabel ?: profile.tierLabel)
         append(": ")
         append(profile.displayName)
         append(" in LiteRT-LM format for on-device use. ")

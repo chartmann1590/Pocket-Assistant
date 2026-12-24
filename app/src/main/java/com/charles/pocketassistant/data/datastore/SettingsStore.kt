@@ -23,6 +23,7 @@ data class UserSettings(
     val localModelVersion: String = "",
     val localModelPath: String = "",
     val localModelDownloadMessage: String = "",
+    val localModelDownloadMessageResId: Int = 0,
     val modelDownloadAuthToken: String = "",
     val ollamaBaseUrl: String = "",
     val ollamaApiToken: String = "",
@@ -61,6 +62,7 @@ class SettingsStore(private val context: Context) {
         val localModelVersion = stringPreferencesKey("localModelVersion")
         val localModelPath = stringPreferencesKey("localModelPath")
         val localModelDownloadMessage = stringPreferencesKey("localModelDownloadMessage")
+        val localModelDownloadMessageResId = intPreferencesKey("localModelDownloadMessageResId")
         val modelDownloadAuthToken = stringPreferencesKey("modelDownloadAuthToken")
         val ollamaBaseUrl = stringPreferencesKey("ollamaBaseUrl")
         val ollamaApiToken = stringPreferencesKey("ollamaApiToken")
@@ -87,6 +89,7 @@ class SettingsStore(private val context: Context) {
             localModelVersion = prefs[Keys.localModelVersion].orEmpty(),
             localModelPath = prefs[Keys.localModelPath].orEmpty(),
             localModelDownloadMessage = prefs[Keys.localModelDownloadMessage].orEmpty(),
+            localModelDownloadMessageResId = prefs[Keys.localModelDownloadMessageResId] ?: 0,
             modelDownloadAuthToken = prefs[Keys.modelDownloadAuthToken].orEmpty(),
             ollamaBaseUrl = prefs[Keys.ollamaBaseUrl].orEmpty(),
             ollamaApiToken = prefs[Keys.ollamaApiToken].orEmpty(),
@@ -115,6 +118,7 @@ class SettingsStore(private val context: Context) {
                 localModelVersion = prefs[Keys.localModelVersion].orEmpty(),
                 localModelPath = prefs[Keys.localModelPath].orEmpty(),
                 localModelDownloadMessage = prefs[Keys.localModelDownloadMessage].orEmpty(),
+                localModelDownloadMessageResId = prefs[Keys.localModelDownloadMessageResId] ?: 0,
                 modelDownloadAuthToken = prefs[Keys.modelDownloadAuthToken].orEmpty(),
                 ollamaBaseUrl = prefs[Keys.ollamaBaseUrl].orEmpty(),
                 ollamaApiToken = prefs[Keys.ollamaApiToken].orEmpty(),
@@ -139,6 +143,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.localModelVersion] = next.localModelVersion
             prefs[Keys.localModelPath] = next.localModelPath
             prefs[Keys.localModelDownloadMessage] = next.localModelDownloadMessage
+            prefs[Keys.localModelDownloadMessageResId] = next.localModelDownloadMessageResId
             prefs[Keys.modelDownloadAuthToken] = next.modelDownloadAuthToken
             prefs[Keys.ollamaBaseUrl] = next.ollamaBaseUrl
             prefs[Keys.ollamaApiToken] = next.ollamaApiToken

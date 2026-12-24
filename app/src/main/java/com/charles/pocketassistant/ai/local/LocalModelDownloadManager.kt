@@ -61,7 +61,7 @@ class LocalModelDownloadManager @Inject constructor(
             val current = settingsStore.settings.first()
             if (current.localModelDownloadInProgress) {
                 val message = when {
-                    current.localModelDownloadMessage.contains("downloaded successfully", ignoreCase = true) ->
+                    current.localModelDownloadMessageResId != 0 ->
                         current.localModelDownloadMessage
                     current.localModelDownloadMessage.isNotBlank() ->
                         appContext.getString(R.string.download_paused_resume)
