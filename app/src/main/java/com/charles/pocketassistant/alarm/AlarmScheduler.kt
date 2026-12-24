@@ -1,11 +1,13 @@
 package com.charles.pocketassistant.alarm
 
+import android.app.ActivityOptions
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import com.charles.pocketassistant.data.db.PocketAssistantDatabase
@@ -78,12 +80,32 @@ object AlarmScheduler {
         Uri.parse("pocketalarm://activity/${Uri.encode(taskId)}")
 
     /**
+     * Round 13: Creates the ActivityOptions bundle for BAL (background activity launch) opt-in.
+     * Since Android 14 (API 34), PendingIntents must explicitly opt in to background activity launch
+     * or AlarmManager cannot present activities. Returns null below API 34 (not needed on older Android).
+     */
+    internal fun activityAlarmOptions(): Bundle? {
+        return if (Build.VERSION.SDK_INT >= 34) {
+            ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle()
+        } else {
+            null
+        }
+    }
+
+    /**
      * Builds the activity PendingIntent delivered by AlarmManager when the
      * presentation must bypass notifications (round 12). Same intent shape
      * as the full-screen-intent PendingIntent and the round-11 direct
      * launch: data + EXTRA_TASK_ID + EXTRA_TITLE + NEW_TASK, targeting
      * [AlarmActivity]. FLAG_UPDATE_CURRENT + FLAG_IMMUTABLE so repeated
      * schedules replace the slot instead of stacking.
+     * 
+     * Round 13: Includes BAL opt-in options bundle on API 34+ so AlarmManager
+     * can present the activity without background-launch restrictions.
      */
     private fun activityAlarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
         val intent = Intent(context, AlarmActivity::class.java).apply {
@@ -92,12 +114,23 @@ object AlarmScheduler {
             putExtra(AlarmReceiver.EXTRA_TITLE, task.title)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return PendingIntent.getActivity(
-            context,
-            activityAlarmRequestCode(task.id),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        return if (Build.VERSION.SDK_INT >= 34) {
+            val options = activityAlarmOptions()
+            PendingIntent.getActivity(
+                context,
+                activityAlarmRequestCode(task.id),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                options
+            )
+        } else {
+            PendingIntent.getActivity(
+                context,
+                activityAlarmRequestCode(task.id),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
     }
 
     private fun alarmPendingIntent(context: Context, task: TaskEntity): PendingIntent {
