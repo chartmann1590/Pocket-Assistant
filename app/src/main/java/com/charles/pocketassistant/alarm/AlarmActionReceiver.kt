@@ -32,6 +32,26 @@ class AlarmActionReceiver : BroadcastReceiver() {
         const val TAG = "AlarmAction"
         const val EXTRA_TASK_ID = "task_id"
         const val EXTRA_SNOOZE = "snooze"
+
+        /**
+         * Build the broadcast Intent for a Snooze or Dismiss action.
+         *
+         * Round 14: shared by [AlarmActivity] and the overlay controller so
+         * both paths send byte-identical intents to this receiver.
+         *
+         * @param context any Context (activity or application).
+         * @param taskId the task id to act on.
+         * @param snooze true for Snooze, false for Dismiss.
+         * @return an Intent targeting [AlarmActionReceiver] with the required
+         *   extras set. The caller is responsible for sending it
+         *   (sendBroadcast).
+         */
+        fun actionIntent(context: Context, taskId: String, snooze: Boolean): Intent {
+            return Intent(context, AlarmActionReceiver::class.java).apply {
+                putExtra(EXTRA_TASK_ID, taskId)
+                putExtra(EXTRA_SNOOZE, snooze)
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {

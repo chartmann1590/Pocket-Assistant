@@ -2663,7 +2663,10 @@ data class SettingsUiState(
     // Round 11: user-level notification state (NotificationManagerCompat —
     // works on every API level, unlike the API 33+ checkSelfPermission row).
     // Drives the Alarms-section visibility warning when notifications are off.
-    val notificationsEnabled: Boolean = true
+    val notificationsEnabled: Boolean = true,
+    // Round-14: whether the user has granted "display over other apps"
+    // (SYSTEM_ALERT_WINDOW). Drives the overlay-grant button in the warning row.
+    val overlayPermissionStatus: String = "unknown"
 )
 
 @HiltViewModel
@@ -2777,7 +2780,8 @@ class SettingsViewModel @Inject constructor(
                 alarmPermissionHint = readAlarmPermissionHint(),
                 notificationPermissionStatus = readNotificationPermissionStatus(),
                 fullScreenIntentStatus = readFullScreenIntentStatus(),
-                notificationsEnabled = readNotificationsEnabled()
+                notificationsEnabled = readNotificationsEnabled(),
+                overlayPermissionStatus = readOverlayPermissionStatus()
             )
         }
         .combine(ollamaRemoteModelsState) { ui, models -> ui.copy(ollamaRemoteModels = models) }
@@ -2793,7 +2797,8 @@ class SettingsViewModel @Inject constructor(
                 alarmPermissionHint = readAlarmPermissionHint(),
                 notificationPermissionStatus = readNotificationPermissionStatus(),
                 fullScreenIntentStatus = readFullScreenIntentStatus(),
-                notificationsEnabled = readNotificationsEnabled()
+                notificationsEnabled = readNotificationsEnabled(),
+                overlayPermissionStatus = readOverlayPermissionStatus()
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
@@ -2843,6 +2848,12 @@ class SettingsViewModel @Inject constructor(
      *  notification toggle below that). Drives the Alarms-section warning. */
     private fun readNotificationsEnabled(): Boolean =
         androidx.core.app.NotificationManagerCompat.from(appContext).areNotificationsEnabled()
+
+    /** Round-14: whether the user granted "display over other apps"
+     *  (SYSTEM_ALERT_WINDOW). Drives the overlay-grant button in the
+     *  warning row. */
+    private fun readOverlayPermissionStatus(): String =
+        if (android.provider.Settings.canDrawOverlays(appContext)) "granted" else "denied"
 
     init {
         viewModelScope.launch {

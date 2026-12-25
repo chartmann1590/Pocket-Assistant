@@ -28,8 +28,17 @@ object AlarmPresentation {
          *  Snooze/Dismiss actions. */
         HEADS_UP_NOTIFICATION,
 
-        /** Notifications are disabled entirely: no notification can be
-         *  delivered, so the service launches [AlarmActivity] directly. */
+        /** Notifications are disabled entirely but the user has granted
+         *  "display over other apps" (SYSTEM_ALERT_WINDOW): show the alarm
+         *  as a WindowManager overlay (Route B, round 14). The overlay needs
+         *  no activity launch, so it is not subject to the Android 17
+         *  background-activity-launch blocks that killed the other
+         *  notification-denied paths. */
+        OVERLAY,
+
+        /** Notifications are disabled and the overlay permission is not
+         *  granted: no UI can present at all, so the service launches
+         *  [AlarmActivity] directly as a last resort. */
         DIRECT_ACTIVITY
     }
 
@@ -46,16 +55,38 @@ object AlarmPresentation {
      *   practice, but the flag keeps the function honest about the input.
      * @param fullScreenAllowed whether the device may show the full-screen
      *   intent UI ([AlarmActivity.canShowFullScreen]).
+     * @param canDrawOverlays whether the user granted "display over other
+     *   apps" (SYSTEM_ALERT_WINDOW). Round 14: when notifications are denied
+     *   but the overlay permission is granted, the alarm shows as a
+     *   WindowManager overlay instead of relying on a blocked activity
+     *   launch. Defaults to false so existing call sites keep their behavior.
      */
     fun decide(
         notificationsEnabled: Boolean,
         channelImportance: Int,
-        fullScreenAllowed: Boolean
+        fullScreenAllowed: Boolean,
+        canDrawOverlays: Boolean = false
     ): Plan = when {
+        !notificationsEnabled && canDrawOverlays -> Plan.OVERLAY
         !notificationsEnabled -> Plan.DIRECT_ACTIVITY
         fullScreenAllowed -> Plan.FULL_SCREEN_NOTIFICATION
         else -> Plan.HEADS_UP_NOTIFICATION
     }
+
+    /**
+     * Round 14: whether the Settings > Alarms warning row should offer the
+     * "display over other apps" grant button in addition to the
+     * notification-settings button.
+     *
+     * Offered exactly when notifications are denied AND the overlay
+     * permission is not yet granted. When notifications already work, the
+     * proven notification path is primary and the overlay route is not
+     * offered.
+     */
+    fun shouldOfferOverlayGrant(
+        notificationsEnabled: Boolean,
+        canDrawOverlays: Boolean
+    ): Boolean = !notificationsEnabled && !canDrawOverlays
 
     /**
      * Round 12: whether [AlarmScheduler] must additionally register an

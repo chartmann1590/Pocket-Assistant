@@ -512,39 +512,58 @@ fun SettingsScreen(nav: NavHostController, vm: SettingsViewModel = hiltViewModel
                     )
                 ) {
                     Card(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .setData(android.net.Uri.fromParts("package", context.packageName, null))
-                            exactAlarmLauncher.launch(intent)
-                        },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
                         )
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.settings_alarm_notifications_warning),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    stringResource(R.string.settings_alarm_notifications_warning_summary),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                stringResource(R.string.settings_open_notification_settings),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(start = 8.dp)
+                                stringResource(R.string.settings_alarm_notifications_warning),
+                                style = MaterialTheme.typography.bodyMedium
                             )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                stringResource(R.string.settings_alarm_notifications_warning_summary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // Button 1: open notification settings.
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .setData(android.net.Uri.fromParts("package", context.packageName, null))
+                                        exactAlarmLauncher.launch(intent)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(stringResource(R.string.settings_open_notification_settings))
+                                }
+                                // Button 2 (Round-14): open overlay permission settings,
+                                // shown only when notifications denied AND overlay not granted.
+                                if (AlarmPresentation.shouldOfferOverlayGrant(
+                                        state.notificationsEnabled,
+                                        state.overlayPermissionStatus == "granted"
+                                    )
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                                                .setData(android.net.Uri.parse("package:${context.packageName}"))
+                                            exactAlarmLauncher.launch(intent)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(stringResource(R.string.settings_allow_display_over_apps))
+                                    }
+                                }
+                            }
                         }
                     }
                 }

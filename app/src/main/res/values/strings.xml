@@ -379,8 +379,9 @@
     <string name="settings_perm_notifications">Notifications</string>
     <string name="settings_perm_tap_to_grant">Tap to grant</string>
     <string name="settings_alarm_notifications_warning">Alarms cannot show their screen</string>
-    <string name="settings_alarm_notifications_warning_summary">Notifications are disabled, so alarms will still play their sound but show no screen or buttons. Enable notifications to see the alarm screen when it fires.</string>
+    <string name="settings_alarm_notifications_warning_summary">Notifications are disabled, so alarms will still play their sound but show no screen or buttons. Enable notifications or allow display over other apps so the alarm can show its screen when it fires.</string>
     <string name="settings_open_notification_settings">Open notification settings</string>
+    <string name="settings_allow_display_over_apps">Allow display over other apps</string>
     <string name="settings_privacy_1">OCR and local AI run on-device</string>
     <string name="settings_privacy_2">Ollama is optional and user-configured</string>
     <string name="settings_privacy_3">No backend hosted by us</string>

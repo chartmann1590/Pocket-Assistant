@@ -192,10 +192,9 @@ class AlarmActivity : ComponentActivity() {
         Log.i(TAG, "Alarm screen action: ${if (snooze) "Snooze" else "Dismiss"} for task $taskId")
         // Route through the same receiver logic as the notification actions;
         // the ring service owns stopping the sound, so nothing to stop here.
-        val action = Intent(this, AlarmActionReceiver::class.java).apply {
-            putExtra(AlarmActionReceiver.EXTRA_TASK_ID, taskId)
-            putExtra(AlarmActionReceiver.EXTRA_SNOOZE, snooze)
-        }
+        // Round 14: use the shared helper so the overlay and activity paths
+        // send byte-identical intents.
+        val action = AlarmActionReceiver.actionIntent(this, taskId, snooze)
         sendBroadcast(action)
         finish()
     }

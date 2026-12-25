@@ -188,21 +188,30 @@ class AlarmRingService : android.app.Service() {
             NotificationManager.IMPORTANCE_HIGH
         }
         val fullScreenAllowed = AlarmActivity.canShowFullScreen(this)
-        val plan = AlarmPresentation.decide(notificationsEnabled, channelImportance, fullScreenAllowed)
-        if (plan == AlarmPresentation.Plan.DIRECT_ACTIVITY) {
-            Log.w(TAG, "Notifications disabled for task $taskId; launching alarm activity directly (no notification UI possible)")
-            try {
-                val directIntent = Intent(this, AlarmActivity::class.java).apply {
-                    data = android.net.Uri.parse("pocketalarm://alarm/$taskId")
-                    putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                    putExtra(AlarmReceiver.EXTRA_TITLE, title)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(directIntent)
-            } catch (e: Exception) {
-                // Best effort — the ring (sound/vibration) keeps going either way.
-                Log.e(TAG, "Direct alarm activity launch failed for task $taskId", e)
+        // Round-14: check overlay permission for the notification-denied path.
+        val canDrawOverlays = android.provider.Settings.canDrawOverlays(this)
+        val plan = AlarmPresentation.decide(notificationsEnabled, channelImportance, fullScreenAllowed, canDrawOverlays)
+        when (plan) {
+            AlarmPresentation.Plan.OVERLAY -> {
+                Log.w(TAG, "Notifications disabled for task $taskId; showing overlay (Route B)")
+                AlarmOverlayController.show(this, taskId, title)
             }
+            AlarmPresentation.Plan.DIRECT_ACTIVITY -> {
+                Log.w(TAG, "Notifications disabled for task $taskId; launching alarm activity directly (no notification UI possible)")
+                try {
+                    val directIntent = Intent(this, AlarmActivity::class.java).apply {
+                        data = android.net.Uri.parse("pocketalarm://alarm/$taskId")
+                        putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                        putExtra(AlarmReceiver.EXTRA_TITLE, title)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(directIntent)
+                } catch (e: Exception) {
+                    // Best effort — the ring (sound/vibration) keeps going either way.
+                    Log.e(TAG, "Direct alarm activity launch failed for task $taskId", e)
+                }
+            }
+            else -> { /* FULL_SCREEN_NOTIFICATION and HEADS_UP_NOTIFICATION: notification handles UI */ }
         }
 
         startSoundAndVibration()
@@ -401,6 +410,9 @@ class AlarmRingService : android.app.Service() {
             Log.w(TAG, "Vibrator cancel error", e)
         }
         vibrator = null
+
+        // Round-14: hide the overlay if it was shown.
+        AlarmOverlayController.hide(this)
 
         Log.i(TAG, "Alarm stopped for task $taskId")
     }

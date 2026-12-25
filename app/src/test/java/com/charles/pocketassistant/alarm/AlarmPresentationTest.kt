@@ -6,6 +6,42 @@ import org.junit.Test
 class AlarmPresentationTest {
 
     @Test
+    fun decide_notificationsDisabled_overlayGranted_overlay() {
+        // Round-14: notifications off but overlay permission granted → Route B overlay.
+        assertEquals(
+            AlarmPresentation.Plan.OVERLAY,
+            AlarmPresentation.decide(false, 3, true, canDrawOverlays = true)
+        )
+        assertEquals(
+            AlarmPresentation.Plan.OVERLAY,
+            AlarmPresentation.decide(false, 3, false, canDrawOverlays = true)
+        )
+        assertEquals(
+            AlarmPresentation.Plan.OVERLAY,
+            AlarmPresentation.decide(false, 2, true, canDrawOverlays = true)
+        )
+    }
+
+    @Test
+    fun shouldOfferOverlayGrant_notificationsEnabled_neverOffers() {
+        // Notifications work: overlay route not offered.
+        assertEquals(false, AlarmPresentation.shouldOfferOverlayGrant(true, false))
+        assertEquals(false, AlarmPresentation.shouldOfferOverlayGrant(true, true))
+    }
+
+    @Test
+    fun shouldOfferOverlayGrant_notificationsDisabled_overlayGranted_neverOffers() {
+        // Notifications off but overlay already granted: nothing to offer.
+        assertEquals(false, AlarmPresentation.shouldOfferOverlayGrant(false, true))
+    }
+
+    @Test
+    fun shouldOfferOverlayGrant_notificationsDisabled_overlayDenied_offers() {
+        // Notifications off and overlay not granted: offer the overlay route.
+        assertEquals(true, AlarmPresentation.shouldOfferOverlayGrant(false, false))
+    }
+
+    @Test
     fun decide_notificationsEnabled_fsiAllowed_fullScreen() {
         assertEquals(
             AlarmPresentation.Plan.FULL_SCREEN_NOTIFICATION,
