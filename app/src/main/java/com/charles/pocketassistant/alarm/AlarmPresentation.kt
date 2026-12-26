@@ -74,6 +74,29 @@ object AlarmPresentation {
     }
 
     /**
+     * Round 16: whether AlarmActivity must finish immediately instead of drawing.
+     *
+     * The scheduler registers a SECOND PendingIntent on every alarm that targets
+     * the activity (AlarmScheduler.requiresActivityAlarm), as a last-resort
+     * ring when notifications are off. When the overlay permission is also
+     * granted, that second alarm is redundant — the ring service owns the
+     * presentation via the overlay, and the activity drawing on top produced the
+     * double-alarm bug: two presentations at once, and after the overlay's
+     * snooze/dismiss the activity stayed on screen while the service stopped.
+     *
+     * This helper is the single source of truth for that decision, shared by the
+     * activity (finish-on-entry) and available to tests. The service's own
+     * decision stays with decide(): notifications on -> notification route;
+     * notifications off + overlay on -> overlay; notifications off + overlay off
+     * -> direct activity (this helper returns false there, so the activity is
+     * the last-resort ringer and still draws).
+     */
+    fun shouldFinishForOverlayRoute(
+        notificationsEnabled: Boolean,
+        canDrawOverlays: Boolean
+    ): Boolean = !notificationsEnabled && canDrawOverlays
+
+    /**
      * Round 14: whether the Settings > Alarms warning row should offer the
      * "display over other apps" grant button in addition to the
      * notification-settings button.

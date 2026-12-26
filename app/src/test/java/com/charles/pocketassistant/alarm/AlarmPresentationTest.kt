@@ -137,4 +137,49 @@ class AlarmPresentationTest {
         // Both off: required.
         assertEquals(true, AlarmPresentation.requiresActivityAlarm(false, 0))
     }
+
+    // ------------------------------------------------------------------
+    // Round 16: shouldFinishForOverlayRoute — AlarmActivity must finish
+    // immediately (before drawing) when the overlay route owns the
+    // presentation, so the redundant activity alarm cannot double-draw
+    // or linger after the overlay's snooze/dismiss.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun shouldFinishForOverlayRoute_notificationsDenied_overlayGranted_finishes() {
+        // The overlay route: service shows the overlay, activity must not draw.
+        assertEquals(true, AlarmPresentation.shouldFinishForOverlayRoute(false, true))
+    }
+
+    @Test
+    fun shouldFinishForOverlayRoute_notificationsDenied_overlayDenied_doesNotFinish() {
+        // Last-resort route: no notification, no overlay → the activity IS
+        // the presentation and must still draw.
+        assertEquals(false, AlarmPresentation.shouldFinishForOverlayRoute(false, false))
+    }
+
+    @Test
+    fun shouldFinishForOverlayRoute_notificationsEnabled_neverFinishes() {
+        // Notification routes (full-screen / heads-up): activity untouched.
+        assertEquals(false, AlarmPresentation.shouldFinishForOverlayRoute(true, false))
+        assertEquals(false, AlarmPresentation.shouldFinishForOverlayRoute(true, true))
+    }
+
+    @Test
+    fun shouldFinishForOverlayRoute_matchesOverlayPlan_exactlyWhenDecideSaysOverlay() {
+        // Cross-check: the activity finishes exactly when decide() picks
+        // OVERLAY — the single source of truth for the route decision.
+        val notifications = listOf(true, false)
+        val overlays = listOf(true, false)
+        val importances = listOf(0, 2, 3, 4)
+        val fsi = listOf(true, false)
+        for (n in notifications) for (o in overlays) for (i in importances) for (f in fsi) {
+            val plan = AlarmPresentation.decide(n, i, f, canDrawOverlays = o)
+            assertEquals(
+                "mismatch for notifications=$n overlay=$o importance=$i fsi=$f",
+                plan == AlarmPresentation.Plan.OVERLAY,
+                AlarmPresentation.shouldFinishForOverlayRoute(n, o)
+            )
+        }
+    }
 }

@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -125,6 +127,28 @@ class AlarmActivity : ComponentActivity() {
 
         if (taskId.isBlank()) {
             Log.w(TAG, "AlarmActivity launched without task id; finishing")
+            finish()
+            return
+        }
+
+        // Round 16: the overlay route owns the presentation. When notifications
+        // are denied AND the overlay permission is granted, the ring service
+        // shows the alarm overlay; the scheduler's second (activity) alarm is a
+        // redundant last-resort launch. Drawing here as well caused the
+        // double-alarm bug — two presentations at once, and after the overlay's
+        // snooze/dismiss this activity stayed on screen while the service
+        // stopped. Finish immediately so only the overlay is ever shown.
+        // Shared decision helper lives in AlarmPresentation so service and
+        // activity can never diverge.
+        val notificationsEnabled =
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        val canDrawOverlays = Settings.canDrawOverlays(this)
+        if (AlarmPresentation.shouldFinishForOverlayRoute(notificationsEnabled, canDrawOverlays)) {
+            Log.i(
+                TAG,
+                "Overlay route active (notifications denied, overlay granted); " +
+                    "finishing activity so only the overlay presents"
+            )
             finish()
             return
         }
