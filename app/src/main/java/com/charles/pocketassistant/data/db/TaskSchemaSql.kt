@@ -102,8 +102,9 @@ object TaskSchemaSql {
     /**
      * The v5 -> v6 migration body (round 17 task lists): one non-destructive ALTER
      * TABLE ADD COLUMN for the listName column. Existing rows keep NULL
-     * (= no list), matching the Room entity default.
+     * (= no list), matching the Room entity default. The explicit DEFAULT NULL
+     * ensures Room's post-migration schema validation passes.
      */
     const val ALTER_TASKS_V5_TO_V6: String =
-        "ALTER TABLE `tasks` ADD COLUMN `listName` TEXT"
+        "ALTER TABLE `tasks` ADD COLUMN `listName` TEXT DEFAULT NULL"
 }
