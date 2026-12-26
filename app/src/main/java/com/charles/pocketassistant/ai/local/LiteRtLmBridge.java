@@ -132,6 +132,10 @@ public final class LiteRtLmBridge implements AutoCloseable {
     // library cannot silently substitute a default thinking config; everything
     // else defaults: 0x7FFF & ~0x1 & ~0x8 & ~0x400 = 0x7BF6.
     private static final int CONVERSATION_CONFIG_MASK = 0x7BF6;
+    // Round-18: bit 10 (1024) is the thinkingConfig slot. The official mask
+    // defaults it; when a thinking-capable profile is selected we clear this
+    // bit and pass an explicit ThinkingConfig(false,0).
+    private static final int THINKING_CONFIG_BIT = 1024;
 
     // Official pattern: systemInstruction (slot 0) + sampler (slot 3) provided,
     // everything else defaulted INCLUDING thinkingConfig (bit 10 SET):
@@ -576,13 +580,23 @@ public final class LiteRtLmBridge implements AutoCloseable {
 
     /**
      * Builds the OFFICIAL ConversationConfig (Google's documented pattern):
-     * systemInstruction + sampler provided, everything else defaulted INCLUDING
-     * thinkingConfig (bit 10 SET).
+     * systemInstruction + sampler provided, everything else defaulted.
      *
-     * Mask 0x7FF6 = 0x7FFF & ~0x1 & ~0x8:
+     * Round-18 fix: thinking-capable profiles (Qwen3 0.6B, Qwen 2.5 1.5B) get an
+     * EXPLICIT ThinkingConfig(false, 0) with bit 10 CLEAR. Upstream republished
+     * these models in October 2026 with thinking-channel metadata (the
+     * `` channel + supports_thinking flag + Jinja template). With the old
+     * defaulted bit-10 config the runtime silently enabled thinking on those
+     * files, and the thinking channel leaked into the reply text (garbled
+     * output + schema echo). The legacy buildConversationConfig already passes
+     * ThinkingConfig(false,0) for qwen3; this extends it to qwen25 and covers
+     * the official route (the live path since round-4h).
+     *
+     * Mask:
      *  - bit 0 CLEAR => systemInstruction (slot 0) uses the passed value
      *  - bit 3 CLEAR => samplerConfig (slot 3) uses the passed value
-     *  - bit 10 SET => thinkingConfig (slot 10) uses its default (null)
+     *  - thinking-capable profile => bit 10 CLEAR + ThinkingConfig(false,0)
+     *  - other profiles => bit 10 SET => thinkingConfig uses its default (null)
      *  - all other bits set => those fields use their defaults
      *
      * The legacy buildConversationConfig() passed systemInstruction=null with
@@ -592,7 +606,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
      * Static seam for contract tests.
      */
     @Nullable
-    static Object buildOfficialConversationConfig(@Nullable Object samplerConfig) throws Exception {
+    static Object buildOfficialConversationConfig(@Nullable Object samplerConfig, @Nullable String profileId) throws Exception {
         Class<?> conversationConfigClass = Class.forName("com.google.ai.edge.litertlm.ConversationConfig");
         Class<?> markerClass = Class.forName(DEFAULT_CONSTRUCTOR_MARKER_CLASS);
         Constructor<?> ctor = conversationConfigClass.getConstructor(
@@ -614,6 +628,16 @@ public final class LiteRtLmBridge implements AutoCloseable {
             int.class,
             markerClass
         );
+        // Round-18: explicit thinking OFF for thinking-capable profiles.
+        // Without this, republished Qwen files enable thinking by default and
+        // the thinking channel leaks into the reply text.
+        Object thinkingConfig = null;
+        boolean thinkingExplicit = false;
+        if (profileId != null && isThinkingCapableProfile(profileId)) {
+            Class<?> thinkingConfigClass = Class.forName(THINKING_CONFIG_CLASS);
+            thinkingConfig = thinkingConfigClass.getConstructor(boolean.class, int.class).newInstance(false, 0);
+            thinkingExplicit = true;
+        }
         // Contents.of(String) lives on Contents.Companion (not @JvmStatic):
         // companion field -> of(String) method. Verified via javap + live probe.
         Object contentsCompanion = Class.forName(CONTENTS_CLASS).getField("Companion").get(null);
@@ -631,14 +655,24 @@ public final class LiteRtLmBridge implements AutoCloseable {
             null, // lora defaults (bit 7 set)
             false, // prefillPrefaceOnInit (bit 8 set => default; value ignored)
             null, // maxOutputToken (bit 9 set => default)
-            null, // slot 10: thinkingConfig DEFAULTED (bit 10 SET)
+            thinkingConfig, // slot 10: ThinkingConfig(false,0) for qwen profiles, else null (bit 10 SET)
             false, // enableResponseFormat (bit 11 set => default)
             null, // enableSpeculativeDecoding (bit 12 set => default)
             null, // chatTemplate (bit 13 set => default)
             null, // speculativeDecodingConfig (bit 14 set => default)
-            OFFICIAL_CONVERSATION_CONFIG_MASK,
+            thinkingExplicit ? OFFICIAL_CONVERSATION_CONFIG_MASK & ~THINKING_CONFIG_BIT : OFFICIAL_CONVERSATION_CONFIG_MASK,
             null
         );
+    }
+
+    /**
+     * Round-18: true when the profile's model carries thinking-channel metadata
+     * upstream and the runtime would silently enable thinking unless we pass
+     * an explicit ThinkingConfig(false,0). Covers both Qwen families:
+     * qwen3_0_6b and qwen25_1_5b_instruct (republished October 2026).
+     */
+    static boolean isThinkingCapableProfile(@Nullable String profileId) {
+        return profileId != null && (profileId.contains("qwen3") || profileId.contains("qwen25"));
     }
 
     /**
@@ -694,7 +728,7 @@ public final class LiteRtLmBridge implements AutoCloseable {
             Object conversation = null;
             try {
                 Object samplerConfig = createLowTemperatureSampler();
-                Object conversationConfig = buildOfficialConversationConfig(samplerConfig);
+                Object conversationConfig = buildOfficialConversationConfig(samplerConfig, profileId);
                 conversation = engine.getClass()
                     .getMethod("createConversation", Class.forName(CONVERSATION_CONFIG_CLASS))
                     .invoke(engine, conversationConfig);

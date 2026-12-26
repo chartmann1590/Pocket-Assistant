@@ -226,13 +226,13 @@ public class LiteRtLmBridgeContractTest {
 
     @Test
     public void officialConversationConfigCarriesSystemInstructionAndSampler() throws Exception {
-        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class);
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class, String.class);
         seam.setAccessible(true);
         Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
         Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
                 int.class, double.class, double.class, int.class);
         Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
-        Object config = seam.invoke(null, sampler);
+        Object config = seam.invoke(null, sampler, "gemma3n_e2b");
         assertNotNull("buildOfficialConversationConfig returned null", config);
         // System instruction must survive (not defaulted to null).
         Object systemInstruction = call(config, "getSystemInstruction", new Class<?>[0]);
@@ -247,12 +247,82 @@ public class LiteRtLmBridgeContractTest {
 
     @Test
     public void officialConversationConfigWithNullSamplerDoesNotNPE() throws Exception {
-        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class);
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class, String.class);
         seam.setAccessible(true);
-        Object config = seam.invoke(null, (Object) null);
+        Object config = seam.invoke(null, (Object) null, "gemma3n_e2b");
         assertNotNull("buildOfficialConversationConfig with null sampler must not NPE", config);
         Object samplerOut = call(config, "getSamplerConfig", new Class<?>[0]);
         assertNull("sampler is null when passed null (verified live in Probe3)", samplerOut);
+    }
+
+    @Test
+    public void officialConversationConfigQwen3DisablesThinking() throws Exception {
+        // Round-18: the official route (live path) must disable thinking for
+        // Qwen3 profiles, exactly like the legacy route. The October 2026
+        // republish of Qwen3-0.6B carries thinking-channel metadata; without
+        // an explicit ThinkingConfig(false,0) the runtime silently enables
+        // thinking and the channel leaks into the reply text.
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class, String.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler, "qwen3_0_6b");
+        assertNotNull("buildOfficialConversationConfig returned null for qwen3", config);
+        Object thinkingConfig = call(config, "getThinkingConfig", new Class<?>[0]);
+        assertNotNull("qwen3 profile must have explicit ThinkingConfig on official route", thinkingConfig);
+        Object enableThinking = call(thinkingConfig, "getEnableThinking", new Class<?>[0]);
+        assertEquals("qwen3 profile must disable thinking on official route", Boolean.FALSE, enableThinking);
+        Object budget = call(thinkingConfig, "getThinkingTokenBudget", new Class<?>[0]);
+        assertEquals("qwen3 profile must zero the thinking token budget", 0, ((Integer) budget).intValue());
+    }
+
+    @Test
+    public void officialConversationConfigQwen25DisablesThinking() throws Exception {
+        // Round-18: Qwen 2.5 1.5B was republished 2026-10-11 with the same
+        // thinking-channel metadata. It must get the explicit off-switch too.
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class, String.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler, "qwen25_1_5b_instruct");
+        assertNotNull("buildOfficialConversationConfig returned null for qwen25", config);
+        Object thinkingConfig = call(config, "getThinkingConfig", new Class<?>[0]);
+        assertNotNull("qwen25 profile must have explicit ThinkingConfig on official route", thinkingConfig);
+        Object enableThinking = call(thinkingConfig, "getEnableThinking", new Class<?>[0]);
+        assertEquals("qwen25 profile must disable thinking on official route", Boolean.FALSE, enableThinking);
+        Object budget = call(thinkingConfig, "getThinkingTokenBudget", new Class<?>[0]);
+        assertEquals("qwen25 profile must zero the thinking token budget", 0, ((Integer) budget).intValue());
+    }
+
+    @Test
+    public void officialConversationConfigNonQwenLeavesThinkingDefaulted() throws Exception {
+        // Gemma profiles have no thinking channel upstream; they keep the old
+        // behavior (thinkingConfig defaulted/null) so nothing else regresses.
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("buildOfficialConversationConfig", Object.class, String.class);
+        seam.setAccessible(true);
+        Class<?> samplerClass = cls("com.google.ai.edge.litertlm.SamplerConfig");
+        Constructor<?> samplerCtor = samplerClass.getDeclaredConstructor(
+                int.class, double.class, double.class, int.class);
+        Object sampler = samplerCtor.newInstance(40, 0.9d, 0.6d, 64);
+        Object config = seam.invoke(null, sampler, "gemma4_e2b");
+        assertNotNull("buildOfficialConversationConfig returned null for gemma", config);
+        Object thinkingConfig = call(config, "getThinkingConfig", new Class<?>[0]);
+        assertNull("gemma profile must keep thinkingConfig defaulted (null)", thinkingConfig);
+    }
+
+    @Test
+    public void thinkingCapableProfileDetectionCoversBothQwenFamilies() throws Exception {
+        Method seam = LiteRtLmBridge.class.getDeclaredMethod("isThinkingCapableProfile", String.class);
+        seam.setAccessible(true);
+        assertEquals("qwen3_0_6b must be detected", Boolean.TRUE, seam.invoke(null, "qwen3_0_6b"));
+        assertEquals("qwen25_1_5b_instruct must be detected", Boolean.TRUE, seam.invoke(null, "qwen25_1_5b_instruct"));
+        assertEquals("qwen3 (legacy id) must be detected", Boolean.TRUE, seam.invoke(null, "qwen3-0.6b"));
+        assertEquals("gemma profiles must not be detected", Boolean.FALSE, seam.invoke(null, "gemma4_e2b"));
+        assertEquals("null profile must not be detected", Boolean.FALSE, seam.invoke(null, (Object) null));
     }
 
     // ---------------------------------------------------------- describeMessage

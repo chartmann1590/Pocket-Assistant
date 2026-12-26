@@ -54,6 +54,55 @@ class LocalLlmEngine @Inject constructor(
             // Must start with { and end with } — a JSON object, not [1,2,3] or text.
             return trimmed.startsWith("{") && trimmed.endsWith("}")
         }
+
+        /**
+         * Round-18: bulk-plan self-check. The bulk selector is the most fragile
+         * output path (schema echo, thinking-channel leaks, empty ops arrays),
+         * so Settings' self-test now exercises it with three synthetic candidates.
+         *
+         * The probe prompt asks the model to complete T2. A pass means:
+         *  - the reply parses as a BulkTaskPlan (JSON block present, decodable),
+         *  - it contains at least one op,
+         *  - no op uses an index outside T1..T3 (the probe's candidate range).
+         *
+         * The probe deliberately does NOT assert the verb: a model that answers
+         * "complete" with a create/edit op is still a working selector; what
+         * matters is that it produces a VALID, in-range plan at all.
+         */
+        @JvmStatic
+        fun sanityCheckBulkPlan(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            val trimmed = raw.trim()
+            if (trimmed.contains("你好") || trimmed.contains("有什么我可以帮你的吗")) return false
+            val result = runCatching {
+                com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(trimmed)
+            }.getOrNull() ?: return false
+            return when (result) {
+                is com.charles.pocketassistant.ai.tasks.PlanResult.Valid -> {
+                    val plan = result.plan
+                    plan.ops.isNotEmpty() && plan.ops.all { op ->
+                        op.targets.all { target ->
+                            target.indices.all { idx ->
+                                val n = idx.removePrefix("T").toIntOrNull()
+                                n != null && n in 1..3
+                            }
+                        }
+                    }
+                }
+                is com.charles.pocketassistant.ai.tasks.PlanResult.Invalid -> false
+            }
+        }
+
+        /**
+         * The synthetic candidate list for [sanityCheckBulkPlan]. Kept next to
+         * the checker so the probe prompt and the checker stay in sync; the
+         * unit test pins the same three indices.
+         */
+        @JvmField
+        val BULK_SELFTEST_CANDIDATES: String =
+            "T1 | Buy milk | due 2026-12-20 | open\n" +
+                "T2 | Pay rent | due 2026-12-31 | open\n" +
+                "T3 | Send report | due 2027-01-05 | done\n"
     }
 
     fun isAvailable(): Boolean = localModelManager.isModelInstalled()
@@ -257,6 +306,19 @@ class LocalLlmEngine @Inject constructor(
                 id = "json",
                 prompt = "Reply with exactly this JSON: {\"ok\":true}",
                 check = { raw -> sanityCheckJson(raw) }
+            ),
+            // Round-18: bulk-plan probe. The bulk selector path is the most
+            // fragile output path (schema echo, thinking leaks); this exercises
+            // the real prompt + parser end to end. Prompt asks for T2.
+            SelfTestPrompt(
+                id = "bulkplan",
+                prompt = PromptFactory.taskPlan(
+                    question = "Mark the rent task as done. Candidates:\n$BULK_SELFTEST_CANDIDATES",
+                    candidates = BULK_SELFTEST_CANDIDATES,
+                    allowCreateHint = false,
+                    includeCandidates = true
+                ),
+                check = { raw -> sanityCheckBulkPlan(raw) }
             )
         )
 

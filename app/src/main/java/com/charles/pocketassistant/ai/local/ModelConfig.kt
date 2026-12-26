@@ -36,7 +36,13 @@ object ModelConfig {
             tierLabelResId = com.charles.pocketassistant.R.string.model_tier_lightweight,
             displayName = "Qwen3 0.6B",
             shortDescription = "Fastest and easiest install. Best default for small downloads and lower-RAM phones.",
-            remoteUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+            // Round-18: pinned to the 2026-10-13 republish (commit a6e678a, the
+            // metadata-update revision that carries the thinking channel). The
+            // bridge disables thinking explicitly for this profile, so the
+            // pinned revision + explicit ThinkingConfig(false,0) together make
+            // the install reproducible. main would re-break silently on the
+            // next upstream republish.
+            remoteUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/a6e678a/Qwen3-0.6B.litertlm",
             modelSizeMb = 586,
             requiredFreeSpaceMb = 1200,
             requiresAuthToken = false,
@@ -50,7 +56,10 @@ object ModelConfig {
             tierLabelResId = com.charles.pocketassistant.R.string.model_tier_medium,
             displayName = "Qwen 2.5 1.5B Instruct",
             shortDescription = "Better answer quality than the lightweight option while still fitting comfortably on a phone.",
-            remoteUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            // Round-18: pinned to the 2026-10-11 republish (commit bd47201-era
+            // metadata update). Same rationale as qwen3_0_6b: reproducible
+            // install, immune to the next silent republish.
+            remoteUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/8768ea4/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
             modelSizeMb = 1524,
             requiredFreeSpaceMb = 2600,
             requiresAuthToken = false,
