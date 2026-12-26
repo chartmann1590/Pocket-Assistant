@@ -9,13 +9,13 @@
 
 ## Round 15 Task List
 
-- [ ] Write progress file with plan and commit it FIRST
-- [ ] Read publish-google-play.yml build steps (keystore decode, version compute, gradle.properties signing setup)
-- [ ] Read app/build.gradle.kts signingConfigs block (verify how keystore.properties is wired)
-- [ ] Create .github/workflows/build-aab.yml (workflow_dispatch only, no publish, no Play contact)
-- [ ] Verify YAML parses with python3 -c 'import yaml; yaml.safe_load(...)'
-- [ ] Verify workflow contains no 'upload-google-play' or 'production' string
-- [ ] State exactly how signing is wired in progress file (which properties/env the release signingConfig reads)
+- [x] Write progress file with plan and commit it FIRST
+- [x] Read publish-google-play.yml build steps (keystore decode, version compute, gradle.properties signing setup)
+- [x] Read app/build.gradle.kts signingConfigs block (verify how keystore.properties is wired)
+- [x] Create .github/workflows/build-aab.yml (workflow_dispatch only, no publish, no Play contact)
+- [x] Verify YAML parses with python3 -c 'import yaml; yaml.safe_load(...)' — **OK**
+- [x] Verify workflow contains no 'upload-google-play' or 'production' string — **Verified clean**
+- [x] State exactly how signing is wired in progress file (which properties/env the release signingConfig reads)
 - [ ] Commit workflow and push
 - [ ] Report follow-up for Sakura (dispatch build-aab, download artifact, upload to Internal testing track)
 
@@ -99,9 +99,9 @@ signingConfigs {
 
 ## Verification Before Push
 
-- [ ] YAML parses: `python3 -c 'import yaml; yaml.safe_load(open(".github/workflows/build-aab.yml"))'`
-- [ ] Workflow contains no 'upload-google-play' string: `grep -i 'upload-google-play' .github/workflows/build-aab.yml` (must return nothing)
-- [ ] Workflow contains no 'production' string: `grep -i 'production' .github/workflows/build-aab.yml` (must return nothing)
+- [x] YAML parses: `python3 -c 'import yaml; yaml.safe_load(open(".github/workflows/build-aab.yml"))'` — **Result: OK**
+- [x] Workflow contains no 'upload-google-play' string: `grep -i 'upload-google-play' .github/workflows/build-aab.yml` — **Result: No upload-google-play found**
+- [x] Workflow contains no 'production' string: `grep -i 'production' .github/workflows/build-aab.yml` — **Result: No production found**
 
 **Full local gate NOT needed this round:** No app code changed. Only CI plumbing added.
 
@@ -123,4 +123,4 @@ signingConfigs {
 ## Progress Log
 
 - **Dec 26, 2026 ~10:00:** Read docs/BRIEF-laura.md and _progress/round-14.md. Read publish-google-play.yml and app/build.gradle.kts. Plan created.
-- **Next:** Write this progress file and commit it FIRST, then create the workflow.
+- **Dec 26, 2026 ~10:05:** Progress file committed (7284b1f). Created .github/workflows/build-aab.yml. Verified YAML parses OK, verified no 'upload-google-play' or 'production' strings. Committing and pushing now.
