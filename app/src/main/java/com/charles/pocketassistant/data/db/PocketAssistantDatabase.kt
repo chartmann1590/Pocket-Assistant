@@ -24,7 +24,7 @@ import com.charles.pocketassistant.data.db.entity.TaskEntity
         ChatThreadEntity::class,
         ChatMessageEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class PocketAssistantDatabase : RoomDatabase() {

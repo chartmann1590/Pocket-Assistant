@@ -128,6 +128,7 @@ object TaskJsonFormat {
             t.completedAt?.let { put("completedAt", JsonPrimitive(formatTimestamp(it))) }
             put("updatedAt", JsonPrimitive(formatTimestamp(t.updatedAt)))
             t.itemId?.let { put("itemId", JsonPrimitive(it)) }
+            t.listName?.let { put("list", JsonPrimitive(it)) }
         }
     )
 
@@ -207,6 +208,7 @@ object TaskJsonFormat {
             feb29Policy = policy,
             updatedAt = updatedAt,
             completedAt = completedAt,
+            listName = o.optString("list"),
         )
     }
 

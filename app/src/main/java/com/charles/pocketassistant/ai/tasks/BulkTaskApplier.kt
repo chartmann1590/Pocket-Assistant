@@ -362,7 +362,8 @@ data class TaskSnapshot(
     val feb29Policy: String,
     val updatedAt: Long,
     val completedAt: Long?,
-    val snoozedUntilMillis: Long?
+    val snoozedUntilMillis: Long?,
+    val listName: String?
 ) {
     companion object {
         fun fromEntity(entity: TaskEntity): TaskSnapshot = TaskSnapshot(
@@ -380,7 +381,8 @@ data class TaskSnapshot(
             feb29Policy = entity.feb29Policy,
             updatedAt = entity.updatedAt,
             completedAt = entity.completedAt,
-            snoozedUntilMillis = entity.snoozedUntilMillis
+            snoozedUntilMillis = entity.snoozedUntilMillis,
+            listName = entity.listName
         )
 
         fun toEntity(snapshot: TaskSnapshot): TaskEntity = TaskEntity(
@@ -398,7 +400,8 @@ data class TaskSnapshot(
             feb29Policy = snapshot.feb29Policy,
             updatedAt = snapshot.updatedAt,
             completedAt = snapshot.completedAt,
-            snoozedUntilMillis = snapshot.snoozedUntilMillis
+            snoozedUntilMillis = snapshot.snoozedUntilMillis,
+            listName = snapshot.listName
         )
     }
 }

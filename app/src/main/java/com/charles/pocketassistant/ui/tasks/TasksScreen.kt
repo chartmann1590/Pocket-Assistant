@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Card
@@ -30,6 +31,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,7 +89,8 @@ data class PendingTaskSnapshot(
     val selectedHour: Int,
     val selectedMinute: Int,
     val recurrence: Recurrence,
-    val timeZone: java.time.ZoneId?
+    val timeZone: java.time.ZoneId?,
+    val listName: String?
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,6 +111,13 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
     var selectedMinute by remember { mutableStateOf(0) }
     var showFeb29PolicyDialog by remember { mutableStateOf(false) }
     var pendingTaskSnapshot by remember { mutableStateOf<PendingTaskSnapshot?>(null) }
+    // Round 17: list selection at creation + list filter. selectedList is the
+    // list chosen in the picker (null = none); filterList is the active filter
+    // chip (null = All).
+    val listNames by vm.listNames.collectAsState()
+    var selectedList by remember { mutableStateOf<String?>(null) }
+    var showListMenu by remember { mutableStateOf(false) }
+    var filterList by remember { mutableStateOf<String?>(null) }
     val tabs = listOf(stringResource(R.string.tasks_tab_today), stringResource(R.string.tasks_tab_upcoming), stringResource(R.string.tasks_tab_done))
     val repeatLabels = mapOf(
         Recurrence.NONE to stringResource(R.string.tasks_repeat_once),
@@ -139,6 +149,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     title = snapshot.title,
                     dueAtLocal = mapped.dueAtLocal,
                     timeZone = mapped.timeZone ?: zoneId,
+                    listName = snapshot.listName
                 )
             } else {
                 vm.addRecurringTask(
@@ -146,13 +157,15 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     dueAtLocal = mapped.dueAtLocal ?: "",
                     timeZone = mapped.timeZone ?: zoneId,
                     recurrence = mapped.recurrence,
-                    feb29Policy = mapped.feb29Policy ?: Feb29Policy.FEB_28
+                    feb29Policy = mapped.feb29Policy ?: Feb29Policy.FEB_28,
+                    listName = snapshot.listName
                 )
             }
             
             // Clear inputs only AFTER task is created
             newTask = ""
             repeat = Recurrence.NONE
+            selectedList = null
             pendingTaskSnapshot = null
         }
         showFeb29PolicyDialog = false
@@ -269,6 +282,47 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                             }
                         }
                     }
+                    // Round 17: list picker — choose (or clear) the list for
+                    // the task being typed. Existing lists appear as options.
+                    Box {
+                        IconButton(onClick = { showListMenu = true }) {
+                            Icon(
+                                Icons.Outlined.Label,
+                                contentDescription = stringResource(
+                                    R.string.tasks_cd_pick_list
+                                ) + if (selectedList != null) ": ${selectedList}" else "",
+                                tint = if (selectedList != null)
+                                    com.charles.pocketassistant.data.lists.ListColors.colorForList(selectedList)
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showListMenu,
+                            onDismissRequest = { showListMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tasks_filter_all)) },
+                                onClick = {
+                                    selectedList = null
+                                    showListMenu = false
+                                }
+                            )
+                            listNames.forEach { name ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            name,
+                                            color = com.charles.pocketassistant.data.lists.ListColors.colorForList(name)
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedList = name
+                                        showListMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { showDatePicker = true }) {
                         Icon(
                             // Round-3c defect F.7: a calendar glyph, not the
@@ -294,7 +348,8 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                                         selectedHour = selectedHour,
                                         selectedMinute = selectedMinute,
                                         recurrence = repeat,
-                                        timeZone = zoneId
+                                        timeZone = zoneId,
+                                        listName = selectedList
                                     )
                                     showFeb29PolicyDialog = true
                                 } else {
@@ -315,17 +370,20 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                                             title = newTask,
                                             dueAtLocal = mapped.dueAtLocal,
                                             timeZone = mapped.timeZone ?: zoneId.id,
+                                            listName = selectedList
                                         )
                                     } else {
                                         vm.addRecurringTask(
                                             title = newTask,
                                             dueAtLocal = mapped.dueAtLocal ?: "",
                                             timeZone = mapped.timeZone ?: zoneId.id,
-                                            recurrence = mapped.recurrence
+                                            recurrence = mapped.recurrence,
+                                            listName = selectedList
                                         )
                                     }
                                     newTask = ""
                                     repeat = Recurrence.NONE
+                                    selectedList = null
                                 }
                             }
                         }
@@ -365,7 +423,48 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                 else -> done
             }
 
-            if (list.isEmpty()) {
+            // Round 17: filter the shown tasks by list (chip row above the
+            // list). "All" clears the filter.
+            val filteredList = filterList?.let { f -> list.filter { it.listName == f } } ?: list
+
+            if (listNames.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.tasks_filter_list_header),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilterChip(
+                        selected = filterList == null,
+                        onClick = { filterList = null },
+                        label = { Text(stringResource(R.string.tasks_filter_all)) }
+                    )
+                    listNames.forEach { name ->
+                        val color = com.charles.pocketassistant.data.lists.ListColors.colorForList(name)
+                        FilterChip(
+                            selected = filterList == name,
+                            onClick = { filterList = if (filterList == name) null else name },
+                            label = {
+                                Text(
+                                    name,
+                                    color = if (filterList == name) color else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = color.copy(alpha = 0.25f)
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (filteredList.isEmpty()) {
                 TaskEmptyState(tab = tabs[tab])
             } else {
                 LazyColumn(
@@ -374,7 +473,7 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(list, key = { it.id }) { task ->
+                    items(filteredList, key = { it.id }) { task ->
                         TaskCard(
                             task = task,
                             onToggle = { vm.toggle(task) }
@@ -575,6 +674,26 @@ private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
+                }
+                // Round 17: show list chip if task belongs to a list
+                if (!task.listName.isNullOrBlank()) {
+                    val listColor = com.charles.pocketassistant.data.lists.ListColors.colorForList(task.listName)
+                    Card(
+                        modifier = Modifier.padding(top = 2.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = listColor.copy(alpha = 0.2f)
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Text(
+                            task.listName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = listColor,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

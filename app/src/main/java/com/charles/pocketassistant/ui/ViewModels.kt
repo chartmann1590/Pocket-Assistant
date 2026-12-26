@@ -2550,6 +2550,8 @@ class TasksViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val open = taskRepository.observeOpen().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val done = taskRepository.observeDone().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // Round 17: distinct list names for the list picker and list filter.
+    val listNames = taskRepository.observeListNames().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun toggle(task: TaskEntity) = viewModelScope.launch {
         taskRepository.setDone(task.id, !task.isDone)
@@ -2571,6 +2573,7 @@ class TasksViewModel @Inject constructor(
         title: String,
         dueAtLocal: String? = null,
         timeZone: String? = null,
+        listName: String? = null
     ) = viewModelScope.launch {
         if (title.isBlank()) return@launch
         val zone = timeZone ?: java.time.ZoneId.systemDefault().id
@@ -2585,6 +2588,7 @@ class TasksViewModel @Inject constructor(
             createdAt = System.currentTimeMillis(),
             timeZone = zone,
             dueAtLocal = dueAtLocal,
+            listName = listName
         )
         taskRepository.addTask(task)
         com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)
@@ -2603,7 +2607,8 @@ class TasksViewModel @Inject constructor(
         timeZone: String,
         recurrence: Recurrence,
         recurrenceAnchor: String? = null,
-        feb29Policy: Feb29Policy = Feb29Policy.FEB_28
+        feb29Policy: Feb29Policy = Feb29Policy.FEB_28,
+        listName: String? = null
     ) = viewModelScope.launch {
         if (title.isBlank()) return@launch
         val dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone)
@@ -2619,7 +2624,8 @@ class TasksViewModel @Inject constructor(
             timeZone = timeZone,
             dueAtLocal = dueAtLocal,
             recurrenceAnchor = recurrenceAnchor ?: dueAtLocal,
-            feb29Policy = feb29Policy.name
+            feb29Policy = feb29Policy.name,
+            listName = listName
         )
         taskRepository.addTask(task)
         com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)

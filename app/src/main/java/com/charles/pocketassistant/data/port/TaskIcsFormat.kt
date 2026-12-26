@@ -120,6 +120,10 @@ PRODID:-//Pocket Assistant//Tasks//EN
                     sb.append(folded("X-POCKET-COMPLETEDAT:", completed.format(ICS_UTC)))
                 }
             }
+            // Round-17: Map task list to CATEGORIES (RFC 5545 standard property)
+            task.listName?.let {
+                sb.append(folded("CATEGORIES:", escape(it)))
+            }
             sb.append("END:VTODO\n")
         }
         sb.append("END:VCALENDAR\n")
@@ -340,6 +344,15 @@ PRODID:-//Pocket Assistant//Tasks//EN
             val summary = props["SUMMARY"]?.let(::unescape) ?: ""
             val description = props["DESCRIPTION"]?.let(::unescape)
 
+            // Round 17: CATEGORIES carries the task list name. Standard
+            // ICS uses a comma-separated list; we take the first entry as
+            // the list name. Missing/blank means no list (backward compatible).
+            val listName = props["CATEGORIES"]
+                ?.split(",")
+                ?.firstOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
             // Due time: TZID when present, Z when UTC, else floating.
             val dueLocal: LocalDateTime? = props["DUE"]?.let { due ->
                 val tzid = props["DUE_TZID"]
@@ -424,6 +437,7 @@ PRODID:-//Pocket Assistant//Tasks//EN
                     itemId = itemId,
                     title = summary.ifBlank { "Imported task" },
                     details = description,
+                    listName = listName,
                     dueAt = dueAt,
                     isDone = isDone,
                     createdAt = createdAt,

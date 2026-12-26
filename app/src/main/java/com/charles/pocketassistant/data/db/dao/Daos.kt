@@ -86,6 +86,10 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY createdAt ASC")
     suspend fun getAll(): List<TaskEntity>
 
+    /** Round-17: distinct non-empty list names (for the Tasks-screen list filter chips). */
+    @Query("SELECT DISTINCT listName FROM tasks WHERE listName IS NOT NULL AND listName != '' ORDER BY listName ASC")
+    fun observeListNames(): Flow<List<String>>
+
     @Query("UPDATE tasks SET isDone = :isDone, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :taskId")
     suspend fun setDone(taskId: String, isDone: Boolean, updatedAt: Long, completedAt: Long?)
 

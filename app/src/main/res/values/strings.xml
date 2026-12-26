@@ -212,6 +212,8 @@
     <string name="impexp_import_ics_title">ICS</string>
     <string name="impexp_import_json_subtitle">Restore from lossless backup</string>
     <string name="impexp_import_json_title">JSON</string>
+    <string name="impexp_import_splendo_subtitle">Restore from a SplenDO .tasksbak backup</string>
+    <string name="impexp_import_splendo_title">SplenDO</string>
     <string name="impexp_imported_tasks">Imported %1$d tasks (%2$d replaced)</string>
     <string name="impexp_subtitle">Manage your tasks in external formats</string>
     <string name="impexp_title">Import / Export</string>
@@ -426,6 +428,10 @@
     <string name="settings_vibrate">Vibrate</string>
     <string name="tasks_add_hint">Add a new task...</string>
     <string name="tasks_cd_add_task">Add task</string>
+    <string name="tasks_cd_pick_list">Pick list</string>
+    <string name="tasks_filter_all">All</string>
+    <string name="tasks_filter_list_header">Filter by list</string>
+    <string name="tasks_list_label">List</string>
     <string name="tasks_cd_import_export">Import / Export</string>
     <string name="tasks_cd_mark_done">Mark done</string>
     <string name="tasks_cd_mark_undone">Mark undone</string>

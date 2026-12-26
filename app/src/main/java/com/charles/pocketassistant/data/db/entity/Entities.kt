@@ -85,7 +85,14 @@ data class TaskEntity(
      * [dueAtLocal], [recurrenceAnchor] or completion state.
      */
     @ColumnInfo(name = "snoozedUntilMillis", defaultValue = "NULL")
-    val snoozedUntilMillis: Long? = null
+    val snoozedUntilMillis: Long? = null,
+    /**
+     * Round-17: Task list name. Tasks can be grouped into lists for organization
+     * and filtering. Null means "no list" (uncategorized). List names are case-sensitive
+     * but list colors are derived from a deterministic hash of the lowercase name.
+     */
+    @ColumnInfo(name = "listName", defaultValue = "NULL")
+    val listName: String? = null
 )
 
 @Entity(

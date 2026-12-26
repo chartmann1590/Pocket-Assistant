@@ -67,6 +67,9 @@ class TaskRepository @Inject constructor(
     /** Snapshot of every task (used by import/export). */
     suspend fun getAll(): List<TaskEntity> = taskDao.getAll()
 
+    /** Round-17: distinct list names for the list filter chips. */
+    fun observeListNames(): Flow<List<String>> = taskDao.observeListNames()
+
     /**
      * Round-2c defect 5: import commit through a real Room transaction
      * (TaskDao.insertAll is @Transaction), so the import is all-or-nothing.

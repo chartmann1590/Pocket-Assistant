@@ -49,7 +49,8 @@ class BulkTaskApplierTest {
         feb29Policy = "FEB_28",
         updatedAt = 1_699_000_000_000L,
         completedAt = completedAt,
-        snoozedUntilMillis = snoozedUntilMillis
+        snoozedUntilMillis = snoozedUntilMillis,
+        listName = null
     )
 
     @Test

@@ -98,4 +98,12 @@ object TaskSchemaSql {
      */
     const val ALTER_TASKS_V4_TO_V5: String =
         "ALTER TABLE `tasks` ADD COLUMN `snoozedUntilMillis` INTEGER"
+    
+    /**
+     * The v5 -> v6 migration body (round 17 task lists): one non-destructive ALTER
+     * TABLE ADD COLUMN for the listName column. Existing rows keep NULL
+     * (= no list), matching the Room entity default.
+     */
+    const val ALTER_TASKS_V5_TO_V6: String =
+        "ALTER TABLE `tasks` ADD COLUMN `listName` TEXT"
 }

@@ -48,6 +48,7 @@ import com.charles.pocketassistant.data.port.ImportResult
 import com.charles.pocketassistant.data.port.TaskCsvFormat
 import com.charles.pocketassistant.data.port.TaskIcsFormat
 import com.charles.pocketassistant.data.port.TaskJsonFormat
+import com.charles.pocketassistant.data.port.SplenDoImporter
 import com.charles.pocketassistant.data.repository.TaskRepository
 import com.charles.pocketassistant.ui.ImportExportViewModel
 import kotlinx.coroutines.launch
@@ -212,6 +213,42 @@ fun ImportExportScreen(
         }
     }
 
+    // SplenDO .tasksbak import launcher. The importer needs a real file path, so
+    // copy the SAF stream into a temp file first.
+    val splendoImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isLoading = true
+                try {
+                    val tmp = java.io.File.createTempFile("splendo-", ".tasksbak")
+                    try {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            tmp.outputStream().use { output -> input.copyTo(output) }
+                        } ?: throw ImportFormatException(context.getString(R.string.impexp_could_not_read_file))
+                        val tasks = SplenDoImporter.importTasks(
+                            tmp,
+                            java.time.ZoneId.systemDefault(),
+                            System.currentTimeMillis()
+                        )
+                        val result = com.charles.pocketassistant.data.port.TaskImportCommit.commit(repository, tasks)
+                        viewModel.scheduleRemindersForImported(result.committed)
+                        statusMessage = context.getString(R.string.impexp_imported_tasks, result.imported, result.duplicatesReplaced)
+                    } finally {
+                        tmp.delete()
+                    }
+                } catch (e: ImportFormatException) {
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
+                } catch (e: Exception) {
+                    statusMessage = context.getString(R.string.impexp_import_failed, e.message.orEmpty())
+                } finally {
+                    isLoading = false
+                }
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -326,6 +363,14 @@ fun ImportExportScreen(
                 icon = Icons.Outlined.FileUpload,
                 enabled = !isLoading,
                 onClick = { csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }
+            )
+
+            FormatButton(
+                title = stringResource(R.string.impexp_import_splendo_title),
+                subtitle = stringResource(R.string.impexp_import_splendo_subtitle),
+                icon = Icons.Outlined.FileUpload,
+                enabled = !isLoading,
+                onClick = { splendoImportLauncher.launch(arrayOf("*/*")) }
             )
 
             Spacer(Modifier.height(8.dp))

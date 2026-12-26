@@ -101,12 +101,23 @@ object AppModule {
             db.execSQL(com.charles.pocketassistant.data.db.TaskSchemaSql.ALTER_TASKS_V4_TO_V5)
         }
     }
+    
+    /**
+     * Round-17 migration: adds `listName` (nullable TEXT) to `tasks` for task
+     * list organization. Non-destructive; existing rows get NULL (= no list),
+     * matching the Room entity default.
+     */
+    private val migration5To6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(com.charles.pocketassistant.data.db.TaskSchemaSql.ALTER_TASKS_V5_TO_V6)
+        }
+    }
 
     @Provides
     @Singleton
     fun provideDb(@ApplicationContext context: Context): PocketAssistantDatabase =
         Room.databaseBuilder(context, PocketAssistantDatabase::class.java, "pocket_assistant.db")
-            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
             .build()
 
     /**
@@ -118,7 +129,7 @@ object AppModule {
     @Singleton
     fun instance(context: Context): PocketAssistantDatabase =
         Room.databaseBuilder(context.applicationContext, PocketAssistantDatabase::class.java, "pocket_assistant.db")
-            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
             .build()
 
     @Provides fun provideItemDao(db: PocketAssistantDatabase): ItemDao = db.itemDao()

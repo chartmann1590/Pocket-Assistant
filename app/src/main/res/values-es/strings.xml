@@ -207,6 +207,8 @@
     <string name="impexp_import_ics_title">ICS</string>
     <string name="impexp_import_json_subtitle">Restaurar desde respaldo sin pérdida</string>
     <string name="impexp_import_json_title">JSON</string>
+    <string name="impexp_import_splendo_subtitle">Restaurar desde un respaldo .tasksbak de SplenDO</string>
+    <string name="impexp_import_splendo_title">SplenDO</string>
     <string name="impexp_imported_tasks">Se importaron %1$d tareas (%2$d reemplazadas)</string>
     <string name="impexp_subtitle">Administra tus tareas en formatos externos</string>
     <string name="impexp_title">Importar / Exportar</string>
@@ -421,11 +423,15 @@
     <string name="settings_vibrate">Vibrar</string>
     <string name="tasks_add_hint">Agregar una nueva tarea...</string>
     <string name="tasks_cd_add_task">Agregar tarea</string>
+    <string name="tasks_cd_pick_list">Elegir lista</string>
     <string name="tasks_cd_import_export">Importar / Exportar</string>
     <string name="tasks_cd_mark_done">Marcar como completada</string>
     <string name="tasks_cd_mark_undone">Marcar como pendiente</string>
     <string name="tasks_cd_pick_date">Elegir fecha</string>
     <string name="tasks_cd_repeat">Se repite: %1$s</string>
+    <string name="tasks_filter_all">Todas</string>
+    <string name="tasks_filter_list_header">Filtrar por lista</string>
+    <string name="tasks_list_label">Lista</string>
     <string name="tasks_dialog_cancel">Cancelar</string>
     <string name="tasks_dialog_ok">OK</string>
     <string name="tasks_due_label">Vence: %1$s</string>
