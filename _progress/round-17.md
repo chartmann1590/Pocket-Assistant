@@ -89,3 +89,11 @@
 - ./gradlew :app:testDebugUnitTest -> BUILD SUCCESSFUL, 446 tests, 0 failures
   (baseline was 415+; Round 17 adds 17 SplenDO + 14 list-support tests).
 - Next: progress file final update, commit, push.
+
+## Final (20:05)
+- Staging reviewed and cleaned: excluded .litertlm-0.21.0/ class files,
+  .bak-* files, _backups/, scratch extract-*.json files.
+- Committed 5de2b11 "Round 17: task lists, SplenDO import, enhanced
+  import/export" - 21 files, +1481/-34.
+- Pushed to origin/laura/offline-ai-tasks (1127a8e..5de2b11).
+- ROUND 17 COMPLETE. 446 tests green.
