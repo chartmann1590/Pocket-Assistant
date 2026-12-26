@@ -67,6 +67,9 @@ class TaskRepository @Inject constructor(
     /** Snapshot of every task (used by import/export). */
     suspend fun getAll(): List<TaskEntity> = taskDao.getAll()
 
+    /** Round-20: reactive stream of every task (open + done) for the Calendar. */
+    fun observeAll(): Flow<List<TaskEntity>> = taskDao.observeAll()
+
     /** Round-17: distinct list names for the list filter chips. */
     fun observeListNames(): Flow<List<String>> = taskDao.observeListNames()
 

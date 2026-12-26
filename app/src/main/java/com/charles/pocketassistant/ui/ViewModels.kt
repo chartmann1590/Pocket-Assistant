@@ -31,6 +31,7 @@ import com.charles.pocketassistant.ai.tasks.TaskSelectorEvaluator
 import com.charles.pocketassistant.alarm.AlarmScheduler
 import com.charles.pocketassistant.data.datastore.AiMode
 import com.charles.pocketassistant.data.datastore.isOllamaConfigured
+import com.charles.pocketassistant.data.calendar.CalendarOccurrenceExpander
 import com.charles.pocketassistant.data.db.entity.ChatMessageEntity
 import com.charles.pocketassistant.data.db.entity.ItemEntity
 import com.charles.pocketassistant.data.db.entity.ReminderEntity
@@ -57,6 +58,8 @@ import com.charles.pocketassistant.util.ReminderScheduler
 import com.charles.pocketassistant.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -69,6 +72,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -2630,6 +2634,130 @@ class TasksViewModel @Inject constructor(
         taskRepository.addTask(task)
         com.charles.pocketassistant.alarm.AlarmScheduler.schedule(appContext, task)
     }
+}
+
+// ── Calendar (round 20) ──────────────────────────────────────────────
+
+/**
+ * Round 20: ViewModel for the month Calendar view.
+ *
+ * Observes every task ([TaskRepository.observeAll]), keeps a displayed-month
+ * cursor, and expands occurrences ONLY for the visible month plus a small
+ * buffer via [CalendarOccurrenceExpander] (bounded expansion; 222+ tasks with
+ * annual recurrences stay snappy). Undated tasks never appear; completed
+ * tasks appear struck/dimmed.
+ */
+@HiltViewModel
+class CalendarViewModel @Inject constructor(
+    private val taskRepository: TaskRepository
+) : ViewModel() {
+
+    companion object {
+        /** Days expanded on each side of the displayed month (timezone-drift buffer). */
+        const val BUFFER_DAYS = 2
+    }
+
+    private val _state = MutableStateFlow(CalendarUiState())
+    val state: StateFlow<CalendarUiState> = _state.asStateFlow()
+
+    // Rebuild whenever the task set changes. observeAll is the reactive feed;
+    // the expander is pure Kotlin and runs on Dispatchers.Default.
+    private val tasksFlow = taskRepository.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            tasksFlow.collect { list -> rebuild(list) }
+        }
+    }
+
+    /**
+     * Re-expand occurrences for the CURRENT cursor month. Runs on
+     * Dispatchers.Default (the expander is pure Kotlin) so a 222-task set
+     * never blocks the main thread.
+     */
+    private fun rebuild(list: List<TaskEntity>) {
+        val zone = _state.value.zone
+        val firstOfMonth = _state.value.cursor.withDayOfMonth(1)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val (rangeStart, rangeEnd) = CalendarOccurrenceExpander.monthRange(
+                month = firstOfMonth,
+                bufferDays = BUFFER_DAYS,
+                timeZone = zone
+            )
+            val byDay = CalendarOccurrenceExpander.expand(
+                tasks = list,
+                rangeStart = rangeStart,
+                rangeEnd = rangeEnd,
+                timeZone = zone
+            )
+            // Grid counts cover the DISPLAYED month only (buffer days excluded).
+            val firstDay = firstOfMonth.withDayOfMonth(1)
+            val lastDay = firstDay.plusMonths(1).minusDays(1)
+            val gridCounts = byDay
+                .filterKeys { it >= firstDay && it <= lastDay }
+                .mapValues { e -> e.value.count { !it.isDone } }
+            val gridCountsByDay = gridCounts
+                .mapKeys { e -> e.key.dayOfMonth }
+            _state.update {
+                it.copy(
+                    tasks = list,
+                    occurrencesByDay = byDay,
+                    gridCounts = gridCountsByDay,
+                    selectedDay = 0
+                )
+            }
+        }
+    }
+
+    fun previousMonth() {
+        _state.update { it.copy(cursor = it.cursor.minusMonths(1), selectedDay = 0) }
+        rebuild(_state.value.tasks)
+    }
+
+    fun nextMonth() {
+        _state.update { it.copy(cursor = it.cursor.plusMonths(1), selectedDay = 0) }
+        rebuild(_state.value.tasks)
+    }
+
+    fun today() {
+        _state.update {
+            val now = LocalDate.now(it.zone)
+            it.copy(
+                cursor = now.withDayOfMonth(1),
+                selectedDay = now.dayOfMonth
+            )
+        }
+        rebuild(_state.value.tasks)
+    }
+
+    /** Toggle the day-selection; tapping the same day clears it. */
+    fun selectDay(day: Int) {
+        _state.update {
+            it.copy(selectedDay = if (it.selectedDay == day) 0 else day)
+        }
+    }
+
+    /** Occurrences for the selected day, sorted by wall time then title. */
+    fun selectedOccurrences(): List<CalendarOccurrenceExpander.Occurrence> {
+        val s = _state.value
+        val day = s.selectedDay.takeIf { it > 0 } ?: return emptyList()
+        val date = s.cursor.withDayOfMonth(day)
+        return s.occurrencesByDay[date]
+            ?.sortedWith(compareBy({ it.wallHour }, { it.wallMinute }, { it.title }))
+            ?: emptyList()
+    }
+
+    data class CalendarUiState(
+        val cursor: LocalDate = LocalDate.now(),
+        val zone: ZoneId = ZoneId.systemDefault(),
+        val locale: java.util.Locale = java.util.Locale.getDefault(),
+        val tasks: List<TaskEntity> = emptyList(),
+        /** day-of-month -> count of OPEN occurrences (buffer days excluded). */
+        val gridCounts: Map<Int, Int> = emptyMap(),
+        val occurrencesByDay: Map<LocalDate, List<CalendarOccurrenceExpander.Occurrence>> = emptyMap(),
+        val selectedDay: Int = 0
+    )
 }
 
 data class SettingsUiState(

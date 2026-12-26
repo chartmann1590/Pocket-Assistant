@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -119,6 +120,9 @@ fun HomeScreen(
                     }
                     IconButton(onClick = { nav.navigate("tasks") }) {
                         Icon(Icons.Outlined.TaskAlt, contentDescription = stringResource(R.string.home_content_desc_tasks))
+                    }
+                    IconButton(onClick = { nav.navigate("calendar") }) {
+                        Icon(Icons.Outlined.Event, contentDescription = stringResource(R.string.home_content_desc_calendar))
                     }
                     IconButton(onClick = { nav.navigate("assistant") }) {
                         Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = stringResource(R.string.home_content_desc_assistant))

@@ -86,6 +86,10 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY createdAt ASC")
     suspend fun getAll(): List<TaskEntity>
 
+    /** Round-20: reactive stream of ALL tasks (open + done) for the Calendar. */
+    @Query("SELECT * FROM tasks")
+    fun observeAll(): Flow<List<TaskEntity>>
+
     /** Round-17: distinct non-empty list names (for the Tasks-screen list filter chips). */
     @Query("SELECT DISTINCT listName FROM tasks WHERE listName IS NOT NULL AND listName != '' ORDER BY listName ASC")
     fun observeListNames(): Flow<List<String>>

@@ -496,4 +496,15 @@
     <string name="feedback_reminder_set">Recordatorio programado.</string>
     <string name="feedback_added_as_task">Añadido como tarea (sin fecha).</string>
     <string name="feedback_unknown_action">Tipo de acción desconocido.</string>
+
+    <!-- Round-20 calendar -->
+    <string name="home_content_desc_calendar">Calendario</string>
+    <string name="calendar_title">Calendario</string>
+    <string name="calendar_cd_back">Atrás</string>
+    <string name="calendar_cd_previous_month">Mes anterior</string>
+    <string name="calendar_cd_next_month">Mes siguiente</string>
+    <string name="calendar_today">Hoy</string>
+    <string name="calendar_day_heading">Tareas del %1$s</string>
+    <string name="calendar_day_empty">No hay tareas en este día.</string>
+    <string name="calendar_pick_day">Elige un día para ver sus tareas.</string>
 </resources>

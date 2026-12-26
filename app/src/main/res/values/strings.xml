@@ -501,4 +501,15 @@
     <string name="feedback_reminder_set">Reminder set.</string>
     <string name="feedback_added_as_task">Added as task (no date given.)</string>
     <string name="feedback_unknown_action">Unknown action type.</string>
+
+    <!-- Round-20 calendar -->
+    <string name="home_content_desc_calendar">Calendar</string>
+    <string name="calendar_title">Calendar</string>
+    <string name="calendar_cd_back">Back</string>
+    <string name="calendar_cd_previous_month">Previous month</string>
+    <string name="calendar_cd_next_month">Next month</string>
+    <string name="calendar_today">Today</string>
+    <string name="calendar_day_heading">Tasks on %1$s</string>
+    <string name="calendar_day_empty">No tasks on this day.</string>
+    <string name="calendar_pick_day">Pick a day to see its tasks.</string>
 </resources>

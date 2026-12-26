@@ -25,6 +25,7 @@ import com.charles.pocketassistant.ui.billing.PremiumScreen
 import com.charles.pocketassistant.ui.ImportViewModel
 import com.charles.pocketassistant.ui.ImportExportViewModel
 import com.charles.pocketassistant.ui.assistant.AssistantScreen
+import com.charles.pocketassistant.ui.calendar.CalendarScreen
 import com.charles.pocketassistant.ui.detail.ItemDetailScreen
 import com.charles.pocketassistant.ui.home.HomeScreen
 import com.charles.pocketassistant.ui.importing.ImportScreen
@@ -76,6 +77,7 @@ fun AppNav(
         }
         composable("assistant") { AssistantScreen(nav) }
         composable("tasks") { TasksScreen(nav) }
+        composable("calendar") { CalendarScreen(nav) }
         composable("import_export") {
             val importExportVm: ImportExportViewModel = hiltViewModel()
             ImportExportScreen(
