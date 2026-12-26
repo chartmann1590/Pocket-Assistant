@@ -90,7 +90,6 @@ jobs:
           track: internal
           status: draft
           whatsNewDirectory: distribution/whatsnew
-          changesNotSentForReview: true
 
       - name: Clean up secrets
         if: always()
