@@ -161,7 +161,23 @@ object SplenDoImporter {
         // Magic-number check first: a real .tasksbak starts with "SQLite format 3\0".
         // (Robolectric's SQLiteDatabase happily creates an empty db for garbage input,
         // so verify the header ourselves.)
-        val header = dbFile.inputStream().use { it.readNBytes(16) }
+        // Round-20 PART 0: InputStream.readNBytes(int) requires API 33, but the app
+        // targets minSdk 26 — use an API-26-safe manual buffer loop that reads at
+        // most 16 bytes (identical header-check behavior).
+        val header = ByteArray(16)
+        dbFile.inputStream().use { input ->
+            var filled = 0
+            while (filled < header.size) {
+                val read = input.read(header, filled, header.size - filled)
+                if (read < 0) break
+                filled += read
+            }
+            if (filled < header.size) {
+                header.copyOf(filled)
+            } else {
+                header
+            }
+        }
         if (header.size < 16 || String(header, 0, 15) != "SQLite format 3") {
             throw ImportFormatException("Not a readable SQLite .tasksbak file (bad header)")
         }
