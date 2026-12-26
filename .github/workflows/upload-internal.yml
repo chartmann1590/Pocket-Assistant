@@ -97,3 +97,4 @@ jobs:
         run: rm -f app/upload-keystore.jks keystore.properties
 
 # round-16 rebuild trigger
+# fsi declaration done, retry upload
