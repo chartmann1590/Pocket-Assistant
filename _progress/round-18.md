@@ -30,14 +30,39 @@ extend Settings self-test with a bulk-plan check, run full suite, commit, push.
   chars, est 2551 tokens, max 3175, 3 candidates, includeCandidates=true).
   No quota wording; task DB untouched.
 
-## Fix (to be implemented)
-1. Extend explicit ThinkingConfig(false,0) to ALL thinking-capable profiles in
-   both buildConversationConfig (legacy) and buildOfficialConversationConfig
-   (routes A/B) — clear bit 10 when passing an explicit value.
-2. Switch qwen3_0_6b catalog URL to the upstream-recommended
-   `Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm` (328 MiB) and/or pin HF revisions
-   in URLs so future upstream republishing cannot silently break installs.
-3. Investigate Qwen 2.5 1.5B parse failure specifically (same republish class).
+## Fix (implemented)
+1. **LiteRtLmBridge.java**: buildOfficialConversationConfig now accepts profileId
+   parameter and adds explicit ThinkingConfig(false,0) for all thinking-capable
+   profiles (qwen3, qwen25 families) with bit 10 CLEAR (THINKING_CONFIG_BIT=1024).
+   New isThinkingCapableProfile() seam method for test coverage.
+2. **ModelConfig.kt**: Pinned HF revisions in URLs (a6e678a for qwen3, 8768ea4 for
+   qwen25) so future upstream republishing cannot silently break installs.
+3. **LocalLlmEngine.kt**: Extended selfTest() with fourth prompt (id="bulkplan")
+   using PromptFactory.taskPlan and sanityCheckBulkPlan() to validate bulk-plan
+   parsing with 3 synthetic candidates. sanityCheckBulkPlan verifies result is
+   Valid with non-empty ops and all indices in range T1..T3.
+
+## Tests (all passing)
+- LiteRtLmBridgeContractTest: updated for 2-param seam; new tests pin official-
+  config ThinkingConfig behavior for qwen3/qwen25/gemma and isThinkingCapableProfile.
+- SelfTestSanityTest: 7 new tests for sanityCheckBulkPlan (valid plan, bare op,
+  greeting rejection, empty ops, out-of-range index, schema echo, non-JSON,
+  candidate list validation).
+- Full suite: **454 tests pass** (0 failures, 0 errors) on JDK 17.
+- Bridge contract: **26 tests pass** (0 failures, 0 errors) on JDK 21.
+
+## Verification
+- Unit suite: `./gradlew :app:testDebugUnitTest` — BUILD SUCCESSFUL, 454 tests.
+- Bridge contract: `./gradlew :app:testDebugBridgeContract` — BUILD SUCCESSFUL, 26 tests.
+- Git commit: 55da4d9 (Dec 26 2026), pushed to laura/offline-ai-tasks.
+
+## Files changed
+- app/src/main/java/com/charles/pocketassistant/ai/local/LiteRtLmBridge.java
+- app/src/main/java/com/charles/pocketassistant/ai/local/LocalLlmEngine.kt
+- app/src/main/java/com/charles/pocketassistant/ai/local/ModelConfig.kt
+- app/src/test/java/com/charles/pocketassistant/ai/local/LiteRtLmBridgeContractTest.java
+- app/src/test/java/com/charles/pocketassistant/ai/local/SelfTestSanityTest.java
+- _progress/round-18.md
 4. Unit tests pinning the config contract.
 5. Extend LocalLlmEngine.selfTest() with a bulk-plan generation check (3
    synthetic candidates, PASS/FAIL, logcat tag LocalLlmSelfTest).
