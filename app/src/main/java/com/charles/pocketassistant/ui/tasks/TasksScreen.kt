@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,12 +97,37 @@ data class PendingTaskSnapshot(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
+fun TasksScreen(
+    nav: NavHostController,
+    vm: TasksViewModel = hiltViewModel(),
+    focusTaskId: String? = null
+) {
     val today by vm.today.collectAsState()
     val upcoming by vm.upcoming.collectAsState()
     val open by vm.open.collectAsState()
     val done by vm.done.collectAsState()
     var tab by remember { mutableStateOf(0) }
+    // Round-21 DEFECT 4: calendar tap arrives via focusTaskId; select the tab
+    // that contains the task, then focus the row (see LaunchedEffect below).
+    val focusHandled = remember { mutableStateOf(false) }
+    LaunchedEffect(focusTaskId, today, upcoming, done) {
+        if (!focusHandled.value && focusTaskId != null) {
+            val inToday = today.any { it.id == focusTaskId }
+            val inUpcoming = upcoming.any { it.id == focusTaskId }
+            val inDone = done.any { it.id == focusTaskId }
+            tab = when {
+                inToday -> 0
+                inUpcoming -> 1
+                inDone -> 2
+                else -> tab
+            }
+            if (inToday || inUpcoming || inDone) {
+                focusHandled.value = true
+                vm.setFocusedTask(focusTaskId)
+            }
+        }
+    }
+    val focusedTaskId by vm.focusedTaskId.collectAsState()
     var newTask by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf(Recurrence.NONE) }
     var showRepeatMenu by remember { mutableStateOf(false) }
@@ -467,7 +494,17 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
             if (filteredList.isEmpty()) {
                 TaskEmptyState(tab = tabs[tab])
             } else {
+                val listState = rememberLazyListState()
+                // Round-21 DEFECT 4: scroll the calendar-focused task into view
+                // and give its row a temporary highlight.
+                val focusIndex = focusedTaskId?.let { fid ->
+                    filteredList.indexOfFirst { it.id == fid }
+                }?.takeIf { it >= 0 }
+                LaunchedEffect(focusIndex) {
+                    if (focusIndex != null) listState.animateScrollToItem(focusIndex)
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),
@@ -476,10 +513,19 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
                     items(filteredList, key = { it.id }) { task ->
                         TaskCard(
                             task = task,
+                            focused = task.id == focusedTaskId,
                             onToggle = { vm.toggle(task) }
                         )
                     }
                     item { Spacer(Modifier.height(16.dp)) }
+                }
+                // Focus is one-shot: clear it so later toggles/refreshes don't
+                // re-scroll or keep the highlight.
+                LaunchedEffect(focusedTaskId) {
+                    if (focusedTaskId != null) {
+                        kotlinx.coroutines.delay(2000)
+                        vm.consumeFocusedTask()
+                    }
                 }
             }
         }
@@ -590,11 +636,17 @@ fun TasksScreen(nav: NavHostController, vm: TasksViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun TaskCard(task: TaskEntity, onToggle: () -> Unit) {
+private fun TaskCard(task: TaskEntity, focused: Boolean = false, onToggle: () -> Unit) {
     val ext = LocalExtendedColors.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
+        border = if (focused) {
+            androidx.compose.foundation.BorderStroke(
+                2.dp,
+                MaterialTheme.colorScheme.primary
+            )
+        } else null,
         colors = CardDefaults.cardColors(
             containerColor = if (task.isDone)
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)

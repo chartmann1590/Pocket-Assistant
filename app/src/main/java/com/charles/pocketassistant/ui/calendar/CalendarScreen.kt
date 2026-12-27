@@ -151,7 +151,10 @@ fun CalendarScreen(nav: NavHostController, vm: CalendarViewModel = hiltViewModel
                     )
                 } else {
                     selected.forEach { occ ->
-                        OccurrenceCard(occ, onOpen = { nav.navigate("tasks") })
+                        // Round-21 DEFECT 4: tapping an occurrence opens the
+                        // Tasks screen focused on THAT task (route carries the
+                        // task id), not the generic task list.
+                        OccurrenceCard(occ, onOpen = { nav.navigate("tasks/${occ.taskId}") })
                         Spacer(Modifier.height(6.dp))
                     }
                 }

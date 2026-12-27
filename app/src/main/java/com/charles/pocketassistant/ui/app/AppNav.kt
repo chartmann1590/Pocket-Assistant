@@ -77,6 +77,15 @@ fun AppNav(
         }
         composable("assistant") { AssistantScreen(nav) }
         composable("tasks") { TasksScreen(nav) }
+        // Round-21 DEFECT 4: calendar occurrence tap opens the Tasks screen
+        // focused on that exact task (same screen/edit UI the list uses).
+        composable(
+            route = "tasks/{taskId}",
+            arguments = listOf(navArgument("taskId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val taskId = backStackEntry.arguments?.getString("taskId").orEmpty()
+            TasksScreen(nav, focusTaskId = taskId)
+        }
         composable("calendar") { CalendarScreen(nav) }
         composable("import_export") {
             val importExportVm: ImportExportViewModel = hiltViewModel()

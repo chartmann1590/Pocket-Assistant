@@ -2545,6 +2545,31 @@ class TasksViewModel @Inject constructor(
 
     private val dayStart = startOfDay(System.currentTimeMillis())
     private val nextDay = dayStart + 24L * 60L * 60L * 1000L
+
+    // Round-21 DEFECT 4: calendar taps arrive through the "tasks/{taskId}"
+    // route; the focused row is resolved from the reactive streams below
+    // (the task may live in any tab, so it is matched by id).
+    private val _focusedTaskId = MutableStateFlow<String?>(null)
+
+    /** Id of the task opened from a calendar occurrence tap (null = none). */
+    val focusedTaskId: StateFlow<String?> = _focusedTaskId.asStateFlow()
+
+    /** Called by TasksScreen after the focused row has been scrolled into view. */
+    fun consumeFocusedTask() {
+        _focusedTaskId.value = null
+    }
+
+    /** Set by TasksScreen when a "tasks/{taskId}" route arrives (calendar tap). */
+    fun setFocusedTask(taskId: String) {
+        _focusedTaskId.value = taskId
+    }
+
+    /** Resolve the focused task's current row from the observed tab lists. */
+    fun focusedTask(): TaskEntity? {
+        val id = _focusedTaskId.value ?: return null
+        return (done.value + today.value + upcoming.value + open.value)
+            .firstOrNull { it.id == id }
+    }
     // Round-3c defect F: Today includes overdue open tasks, so only the end
     // boundary matters; the old (dayStart, nextDay) window hid yesterday's
     // tasks from every tab.
@@ -2696,7 +2721,7 @@ class CalendarViewModel @Inject constructor(
             val lastDay = firstDay.plusMonths(1).minusDays(1)
             val gridCounts = byDay
                 .filterKeys { it >= firstDay && it <= lastDay }
-                .mapValues { e -> e.value.count { !it.isDone } }
+                .mapValues { e -> e.value.count { true } }
             val gridCountsByDay = gridCounts
                 .mapKeys { e -> e.key.dayOfMonth }
             _state.update {
@@ -2753,7 +2778,8 @@ class CalendarViewModel @Inject constructor(
         val zone: ZoneId = ZoneId.systemDefault(),
         val locale: java.util.Locale = java.util.Locale.getDefault(),
         val tasks: List<TaskEntity> = emptyList(),
-        /** day-of-month -> count of OPEN occurrences (buffer days excluded). */
+        /** day-of-month -> count of ALL occurrences that day (done included;
+         *  buffer days excluded), matching what the day detail lists. */
         val gridCounts: Map<Int, Int> = emptyMap(),
         val occurrencesByDay: Map<LocalDate, List<CalendarOccurrenceExpander.Occurrence>> = emptyMap(),
         val selectedDay: Int = 0
