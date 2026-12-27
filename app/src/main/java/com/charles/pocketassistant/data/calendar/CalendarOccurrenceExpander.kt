@@ -58,9 +58,11 @@ object CalendarOccurrenceExpander {
      * @param rangeStart inclusive start of the window (typically the first day
      *   of the displayed month + buffer, at local midnight)
      * @param rangeEnd exclusive end of the window
-     * @param timeZone the zone used to map occurrence millis to calendar days
-     *   and to render wall times; callers pass the device zone for the grid,
-     *   while each occurrence keeps its own task zone for wall-time display.
+     * @param timeZone the DEVICE/display zone: bounds the expansion window and
+     *   is only a default. Occurrence calendar days and wall times are computed
+     *   in each TASK'S OWN timezone (round-21 DEFECT 1); occurrences near a day
+     *   boundary still land on days inside the visible month thanks to the
+     *   [monthRange] buffer.
      * @return day -> occurrences, sorted by wall time then title
      */
     fun expand(
@@ -75,7 +77,14 @@ object CalendarOccurrenceExpander {
             if (occurrences.isEmpty()) continue
             val taskZone = resolveZone(task.timeZone)
             for (millis in occurrences) {
-                val local = Instant.ofEpochMilli(millis).atZone(timeZone).toLocalDate()
+                // Round-21 DEFECT 1: the calendar day is the occurrence's local
+                // date IN THE TASK'S OWN TIMEZONE, not the device/display zone.
+                // A Madrid midnight occurrence is the previous evening in New
+                // York; bucketing it there moved it to the wrong day (the
+                // round-20 device failure). Grid filtering still works because
+                // the grid's displayed-month LocalDates come from the same
+                // task-zone calendar days the occurrences are seeded from.
+                val local = Instant.ofEpochMilli(millis).atZone(taskZone).toLocalDate()
                 val zdt = Instant.ofEpochMilli(millis).atZone(taskZone)
                 byDay.getOrPut(local) { mutableListOf() } += Occurrence(
                     taskId = task.id,
@@ -122,8 +131,15 @@ object CalendarOccurrenceExpander {
             // Undated task: never appears on the calendar.
             return emptyList()
         }
+        // Round-21 DEFECT 2: round-2 format design — a DATE-ONLY anchor
+        // ("yyyy-MM-dd") carries the DATE; dueAtLocal carries the WALL TIME.
+        // A bare date parsed by the engine means midnight, so the stored wall
+        // time (17:29:29 etc.) was lost and occurrences rendered 00:00. Combine
+        // the anchor date with dueAtLocal's time-of-day (in the task zone) here;
+        // the engine's public contract and stored data are untouched.
+        val seed = seedFor(task, anchor)
         val policy = Feb29Policy.fromName(task.feb29Policy)
-        val anchorMillis = anchorMillisFor(task)
+        val anchorMillis = anchorMillisFor(task, seed)
         val expandFrom =
             if (recurrence != Recurrence.NONE && anchorMillis != null && anchorMillis < rangeStart) {
                 anchorMillis
@@ -131,12 +147,12 @@ object CalendarOccurrenceExpander {
                 rangeStart
             }
         return if (recurrence == Recurrence.NONE) {
-            // One-off: a single date. Use the anchor (or dueAt millis) —
+            // One-off: a single date. Use the seed (or dueAt millis) —
             // occurrencesInWindow with NONE returns it only when inside the window.
-            if (!anchor.isNullOrBlank()) {
+            if (!seed.isNullOrBlank()) {
                 RecurrenceEngine.occurrencesInWindow(
                     recurrence = Recurrence.NONE,
-                    dueAtLocal = anchor,
+                    dueAtLocal = seed,
                     timeZone = task.timeZone,
                     startMillis = rangeStart,
                     endMillis = rangeEnd,
@@ -151,7 +167,7 @@ object CalendarOccurrenceExpander {
         } else {
             RecurrenceEngine.occurrencesInWindow(
                 recurrence = recurrence,
-                dueAtLocal = anchor,
+                dueAtLocal = seed,
                 timeZone = task.timeZone,
                 startMillis = expandFrom,
                 endMillis = maxOf(rangeEnd, expandFrom + 1),
@@ -161,15 +177,33 @@ object CalendarOccurrenceExpander {
     }
 
     /**
+     * Round-21 DEFECT 2: the engine seed for one task. When [anchor] is a full
+     * datetime (length > 10, i.e. not yyyy-MM-dd) it is returned unchanged —
+     * existing behavior and tests stay green. When it is date-only, the anchor
+     * DATE is combined with the WALL TIME of [TaskEntity.dueAtLocal] (same task
+     * zone); if dueAtLocal has no time-of-day, midnight is kept (old behavior).
+     */
+    private fun seedFor(task: TaskEntity, anchor: String?): String? {
+        if (anchor.isNullOrBlank()) return anchor
+        if (anchor.trim().length > 10) return anchor
+        val due = task.dueAtLocal?.trim()
+        if (due == null || due.length <= 10) return anchor
+        return runCatching {
+            val anchorDate = java.time.LocalDate.parse(anchor.take(10))
+            val time = java.time.LocalTime.parse(due.substring(11, minOf(due.length, 19)))
+            "${anchorDate}T${time}"
+        }.getOrDefault(anchor)
+    }
+
+    /**
      * Epoch millis of the anchor string (task's own timezone), null when absent.
      * Used only for the pre-window compensation above.
      */
-    private fun anchorMillisFor(task: TaskEntity): Long? {
-        val anchor = task.recurrenceAnchor ?: task.dueAtLocal
-        if (anchor.isNullOrBlank()) return null
+    private fun anchorMillisFor(task: TaskEntity, seed: String?): Long? {
+        if (seed.isNullOrBlank()) return null
         return try {
             val zone = resolveZone(task.timeZone)
-            val parsed = java.time.LocalDateTime.parse(anchor.take(19))
+            val parsed = java.time.LocalDateTime.parse(seed.take(19))
             parsed.atZone(zone).toInstant().toEpochMilli()
         } catch (_: Exception) {
             null

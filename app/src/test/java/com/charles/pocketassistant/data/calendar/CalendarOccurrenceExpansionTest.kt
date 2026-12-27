@@ -365,4 +365,130 @@ class CalendarOccurrenceExpansionTest {
         val dec2026 = daysFor(listOf(a, b), 2026, 12)
         assertEquals(2, dec2026[LocalDate.of(2026, 12, 10)]?.size)
     }
+
+    // --- Round-21: device-test failures (round 20) ---------------------------
+
+    private fun taskWithWall(
+        id: String,
+        title: String,
+        anchor: String,
+        dueAtLocal: String,
+        recurrence: Recurrence,
+        timeZone: String,
+        isDone: Boolean = false
+    ) = TaskEntity(
+        id = id,
+        itemId = null,
+        title = title,
+        details = null,
+        dueAt = RecurrenceEngine.localStringToMillis(dueAtLocal, timeZone),
+        isDone = isDone,
+        createdAt = 0L,
+        recurrence = recurrence.name,
+        timeZone = timeZone,
+        dueAtLocal = dueAtLocal,
+        recurrenceAnchor = anchor,
+        feb29Policy = Feb29Policy.FEB_28.name,
+        listName = null
+    )
+
+    @Test
+    fun `madrid annual date-only anchor buckets on task-zone day not device day`() {
+        // DEFECT 1 + DEFECT 2: Madrid task, date-only anchor 2028-02-29,
+        // dueAtLocal wall time 08:00 Madrid. Device zone America/New_York:
+        // the old device-zone bucketing put the occurrence on 2028-02-28.
+        val ny = ZoneId.of("America/New_York")
+        val t = taskWithWall(
+            id = "madrid-annual",
+            title = "Madrid annual",
+            anchor = "2028-02-29",
+            dueAtLocal = "2028-02-29T08:00:00",
+            recurrence = Recurrence.ANNUAL,
+            timeZone = "Europe/Madrid"
+        )
+        val (start, end) = CalendarOccurrenceExpander.monthRange(
+            LocalDate.of(2028, 2, 1), bufferDays = 3, timeZone = ny
+        )
+        val byDay = CalendarOccurrenceExpander.expand(listOf(t), start, end, ny)
+        // Occurrence lands on Feb 29 2028 (Madrid calendar day), NOT Feb 28.
+        val feb29 = byDay[LocalDate.of(2028, 2, 29)]
+        assertTrue("missing Feb 29 2028 bucket: keys=${byDay.keys}", !feb29.isNullOrEmpty())
+        assertEquals(8, feb29!!.first().wallHour)
+        assertEquals(0, feb29.first().wallMinute)
+        // Next-year Feb 29 -> Feb 28 2029 (FEB_28 policy), same task-zone day rule.
+        val (s29, e29) = CalendarOccurrenceExpander.monthRange(
+            LocalDate.of(2029, 2, 1), bufferDays = 3, timeZone = ny
+        )
+        val byDay29 = CalendarOccurrenceExpander.expand(listOf(t), s29, e29, ny)
+        val feb28_29 = byDay29[LocalDate.of(2029, 2, 28)]
+        assertTrue("missing 2029-02-28 bucket: keys=${byDay29.keys}", !feb28_29.isNullOrEmpty())
+        assertEquals(8, feb28_29!!.first().wallHour)
+        // And it is NOT bucketed on 2028-02-28 in the NY view.
+        assertTrue(byDay[LocalDate.of(2028, 2, 28)].isNullOrEmpty())
+    }
+
+    @Test
+    fun `date-only anchor carries wall time from dueAtLocal`() {
+        // DEFECT 2: NY annual, date-only anchor 2028-02-29, due wall 17:29:29.
+        val ny = ZoneId.of("America/New_York")
+        val t = taskWithWall(
+            id = "ny-annual",
+            title = "NY annual",
+            anchor = "2028-02-29",
+            dueAtLocal = "2028-02-29T17:29:29",
+            recurrence = Recurrence.ANNUAL,
+            timeZone = "America/New_York"
+        )
+        val (start, end) = CalendarOccurrenceExpander.monthRange(
+            LocalDate.of(2028, 2, 1), bufferDays = 2, timeZone = ny
+        )
+        val byDay = CalendarOccurrenceExpander.expand(listOf(t), start, end, ny)
+        val occ = byDay[LocalDate.of(2028, 2, 29)]!!.first()
+        assertEquals(17, occ.wallHour)
+        assertEquals(29, occ.wallMinute)
+    }
+
+    @Test
+    fun `weekly date-only anchor carries wall time from dueAtLocal`() {
+        // DEFECT 2: weekly task, date-only anchor 2028-02-15, due 10:25:35.
+        val ny = ZoneId.of("America/New_York")
+        val t = taskWithWall(
+            id = "weekly",
+            title = "Weekly",
+            anchor = "2028-02-15",
+            dueAtLocal = "2028-02-15T10:25:35",
+            recurrence = Recurrence.WEEKLY,
+            timeZone = "America/New_York"
+        )
+        val (start, end) = CalendarOccurrenceExpander.monthRange(
+            LocalDate.of(2028, 2, 1), bufferDays = 2, timeZone = ny
+        )
+        val byDay = CalendarOccurrenceExpander.expand(listOf(t), start, end, ny)
+        val days = byDay[LocalDate.of(2028, 2, 15)]
+        assertTrue("missing 2028-02-15: keys=${byDay.keys}", !days.isNullOrEmpty())
+        assertEquals(10, days!!.first().wallHour)
+        assertEquals(25, days.first().wallMinute)
+        // Every occurrence of the week carries 10:25 (not midnight).
+        for ((_, list) in byDay) {
+            for (o in list) {
+                assertEquals(10, o.wallHour)
+                assertEquals(25, o.wallMinute)
+            }
+        }
+    }
+
+    @Test
+    fun `full-datetime anchor keeps its own wall time unchanged`() {
+        // DEFECT 2 regression guard: anchor is a full datetime; dueAtLocal's
+        // time-of-day must NOT override it.
+        val t = task(
+            id = "full-dt",
+            anchor = "2026-12-15T09:45:00",
+            recurrence = Recurrence.WEEKLY
+        )
+        val dec2026 = daysFor(listOf(t), 2026, 12)
+        val occ = dec2026[LocalDate.of(2026, 12, 15)]!!.first()
+        assertEquals(9, occ.wallHour)
+        assertEquals(45, occ.wallMinute)
+    }
 }
