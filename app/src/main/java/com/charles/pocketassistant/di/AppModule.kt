@@ -23,6 +23,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 import okhttp3.OkHttpClient
@@ -150,6 +152,7 @@ object AppModule {
     @Provides @Singleton
     fun provideBillingRepository(
         @ApplicationContext context: Context,
+        entitlementManager: dagger.Lazy<EntitlementManager>,
     ): BillingRepository {
         // Round 25 diagnostics: log installer package and signing certificate.
         logInstallDiagnostics(context)
@@ -176,7 +179,23 @@ object AppModule {
                 override fun onBillingSetupFinished(billingResult: com.android.billingclient.api.BillingResult) {
                     // Round 24 diagnostics: log billing setup result.
                     Log.d("PABilling", "onBillingSetupFinished: responseCode=${billingResult.responseCode} debugMessage=${billingResult.debugMessage}")
-                    // Ready state is polled via BillingRepository.isReady.
+                    // Round 26 fix (plan B): when setup finishes OK after an
+                    // earlier failed/skipped purchase query, the cached
+                    // entitlement is unverified — re-query immediately so the
+                    // UI shows the real state without waiting for the next
+                    // refreshIfNeeded. Uses the SAME singleton EntitlementManager
+                    // (injected), so cache + UI state stay consistent. Never
+                    // throws (billing setup must not crash the app);
+                    // refreshIfNeeded(force=true) bypasses the needsReverify
+                    // short-circuit that poisoned the cache in round 25.
+                    if (billingResult.responseCode == com.android.billingclient.api.BillingClient.BillingResponseCode.OK) {
+                        // Lazy: resolved inside the callback, after the DI graph
+                        // is fully built — breaks the EntitlementManager →
+                        // BillingRepository → EntitlementManager cycle.
+                        MainScope().launch {
+                            entitlementManager.get().onBillingReady()
+                        }
+                    }
                 }
 
                 override fun onBillingServiceDisconnected() {

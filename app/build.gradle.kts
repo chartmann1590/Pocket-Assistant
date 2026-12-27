@@ -84,6 +84,11 @@ configurations.all {
 android {
     namespace = "com.charles.pocketassistant"
     compileSdk = 36
+    // Round 26: pin the NDK to the locally-installed r27c. The default NDK
+    // (27.0.12077973) is a symlink to /Volumes/AI-SSD (external volume) whose
+    // source.properties is unreadable in this environment ("Operation not
+    // permitted"), which fails stripDebugDebugSymbols. See _progress/round-23.md.
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.charles.pocketassistant"

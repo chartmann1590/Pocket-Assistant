@@ -3312,8 +3312,10 @@ class PremiumViewModel @Inject constructor(
         viewModelScope.launch {
             _state.value = _state.value.copy(busy = true, message = "")
             runCatching {
-                val purchases = repository.queryPurchases()
-                val decision = entitlementManager.refreshIfNeeded()
+                val purchases = repository.queryPurchases().purchases
+                // force=true: a restore must answer from a FRESH query, not a
+                // possibly-stale cache (e.g. poisoned by a failed query).
+                val decision = entitlementManager.refreshIfNeeded(force = true)
                 val acked = entitlementManager.acknowledgePending()
                 pendingMessageKind = when {
                     purchases.isEmpty() -> PendingMessageKind.EMPTY
@@ -3338,7 +3340,9 @@ class PremiumViewModel @Inject constructor(
                 .getOrElse { _state.value.copy(busy = false, message = it.message ?: ""); return@launch }
             when (outcome) {
                 is BillingOutcome.Purchased -> {
-                    val decision = entitlementManager.refreshIfNeeded()
+                    // force=true: after a purchase the fresh query must be
+                    // applied even if the cache looks "verified".
+                    val decision = entitlementManager.refreshIfNeeded(force = true)
                     entitlementManager.acknowledgePending()
                     pendingMessageKind = PendingMessageKind.THANKS
                     _state.value = _state.value.copy(

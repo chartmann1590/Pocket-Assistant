@@ -35,6 +35,44 @@ data class ProductOffer(
     val isSubscription: Boolean,
 )
 
+/**
+ * One product-type query's honest status (round 26: fixes cache poisoning —
+ * a FAILED query must never be interpreted as "user owns nothing").
+ */
+data class PurchaseQueryStatus(
+    /** True only when Play answered responseCode == OK for this product type. */
+    val ok: Boolean,
+    /** Play's responseCode when the query failed (0 = OK). */
+    val responseCode: Int = 0,
+    /** Play's debugMessage when the query failed (null when OK). */
+    val debugMessage: String? = null,
+) {
+    companion object {
+        /** OK response with no purchases (user genuinely owns nothing). */
+        fun ok() = PurchaseQueryStatus(ok = true)
+
+        /** Failed query: caller must NOT treat this as "owns nothing". */
+        fun failed(responseCode: Int, debugMessage: String? = null) =
+            PurchaseQueryStatus(ok = false, responseCode = responseCode, debugMessage = debugMessage)
+    }
+}
+
+/**
+ * Result of a both-type purchase query. [purchases] maps the purchases Play
+ * actually returned (successful type(s) only); the [statuses] map says, per
+ * product type, whether Play answered OK or failed. When a type failed its
+ * purchases are unknown — [allOk] is then false and the entitlement manager
+ * keeps needsReverify=true instead of caching "owns nothing".
+ */
+data class PurchaseQueryResult(
+    val purchases: List<PurchaseInfo>,
+    val statuses: Map<String, PurchaseQueryStatus>,
+) {
+    val inApp: PurchaseQueryStatus get() = statuses[BillingClient.ProductType.INAPP] ?: PurchaseQueryStatus.ok()
+    val subs: PurchaseQueryStatus get() = statuses[BillingClient.ProductType.SUBS] ?: PurchaseQueryStatus.ok()
+    val allOk: Boolean get() = inApp.ok && subs.ok
+}
+
 /** Seams so tests can drive the repository without a device. */
 interface BillingRepository {
     /** Query product details for BOTH products. Returns what Play reports. */
@@ -42,9 +80,10 @@ interface BillingRepository {
 
     /**
      * Restore/verify: query BOTH INAPP and SUBS purchases (Play returns one
-     * product type per query) and map to pure [PurchaseInfo]s.
+     * product type per query) and map to pure [PurchaseInfo]s, with the
+     * honest per-type status in [PurchaseQueryResult] (round 26).
      */
-    suspend fun queryPurchases(): List<PurchaseInfo>
+    suspend fun queryPurchases(): PurchaseQueryResult
 
     /** Launch the purchase flow. Returns true when Play reports purchased. */
     suspend fun launchPurchase(activity: Activity, productId: String): BillingOutcome
@@ -224,7 +263,7 @@ class PlayBillingRepository(
         )
     }
 
-    override suspend fun queryPurchases(): List<PurchaseInfo> {
+    override suspend fun queryPurchases(): PurchaseQueryResult {
         val now = System.currentTimeMillis()
         val inApp = client.queryPurchasesAsync(
             QueryPurchasesParams.newBuilder()
@@ -245,14 +284,29 @@ class PlayBillingRepository(
         subs.purchasesList?.forEach { purchase ->
             Log.d("PABilling", "queryPurchases[SUBS] purchase productIds=${purchase.products} purchaseState=${purchase.purchaseState} isAcknowledged=${purchase.isAcknowledged}")
         }
-        if (inApp.billingResult.responseCode != BillingClient.BillingResponseCode.OK &&
-            subs.billingResult.responseCode != BillingClient.BillingResponseCode.OK
-        ) {
-            return emptyList()
-        }
+        // Round 26 fix: report honest per-type status instead of collapsing a
+        // failed query into an empty list. A failed type's purchases are
+        // UNKNOWN — the manager must not cache "owns nothing" from it.
+        val inAppStatus = statusOf(inApp.billingResult)
+        val subsStatus = statusOf(subs.billingResult)
+        // Partial success: map only the purchases Play actually returned for
+        // the successful type(s); a failed type contributes nothing (unknown).
         val all = inApp.purchasesList.orEmpty() + subs.purchasesList.orEmpty()
-        return PurchaseMapper.map(all, now)
+        return PurchaseQueryResult(
+            purchases = PurchaseMapper.map(all, now),
+            statuses = mapOf(
+                BillingClient.ProductType.INAPP to inAppStatus,
+                BillingClient.ProductType.SUBS to subsStatus,
+            ),
+        )
     }
+
+    private fun statusOf(result: BillingResult): PurchaseQueryStatus =
+        if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+            PurchaseQueryStatus.ok()
+        } else {
+            PurchaseQueryStatus.failed(result.responseCode, result.debugMessage)
+        }
 
     override suspend fun launchPurchase(activity: Activity, productId: String): BillingOutcome {
         val offers = queryProducts()
@@ -283,7 +337,7 @@ class PlayBillingRepository(
             BillingClient.BillingResponseCode.OK -> BillingOutcome.Purchased(
                 // The PurchasesUpdatedListener path refreshes state; query now
                 // so the caller gets an immediate honest view.
-                queryPurchases()
+                queryPurchases().purchases
             )
             BillingClient.BillingResponseCode.USER_CANCELED -> BillingOutcome.UserCanceled
             else -> BillingOutcome.Error(result.responseCode, result.debugMessage ?: "billing flow failed")
