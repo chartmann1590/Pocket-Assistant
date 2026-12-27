@@ -23,11 +23,13 @@ import kotlinx.serialization.json.Json
 object BulkTaskExecutor {
 
     /**
-     * Round-4r: Quantifier types for text-target resolution.
+     * Round-4r + Round-22: Quantifier types for text-target resolution.
      *
      * - ALL: instruction says "all X" → expand to all matching candidates (4q safeguard)
-     * - SINGULAR: instruction says "first", "the X", "one X" → resolve to first match only
-     * - AMBIGUOUS: no clear quantifier → resolve to first match only (conservative, never silently expand)
+     * - SINGULAR: instruction says "first", "one X", "the X" (non-numeric) → resolve to first match only
+     * - AMBIGUOUS: no clear quantifier, or plural-quantity wording ("the three X") →
+     *   Round-22: a bare text selector matching MULTIPLE open tasks expands to ALL of them
+     *   (the user named a class); single-match selectors are untouched.
      */
     enum class QuantifierType { ALL, SINGULAR, AMBIGUOUS }
 
@@ -173,26 +175,35 @@ object BulkTaskExecutor {
                 }
             }
             
-            // Round-4r: singular/ambiguous quantifier — when the instruction is NOT "all",
-            // text targets resolve to the FIRST candidate only (not all matching).
-            // This prevents silent bulk expansion when the user said "first" or was ambiguous.
-            if (quantifier != QuantifierType.ALL && candidates.isNotEmpty()) {
-                // Check if this op was resolved by text target (no indices)
-                val usedIndices = op.targets.any { it.indices.isNotEmpty() }
-                if (!usedIndices) {
-                    // Text-target resolution: take only the first candidate that matches
-                    // Find the first candidate whose title matches any of the op's text targets
-                    val textTargets = op.targets.mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
-                    if (textTargets.isNotEmpty()) {
-                        val firstMatch = candidates.firstOrNull { candidate ->
-                            textTargets.any { needle ->
-                                TaskSelectorEvaluator.normalize(candidate.title).contains(
-                                    TaskSelectorEvaluator.normalize(needle)
-                                )
-                            }
+            // Round-4r + Round-22: quantifier-aware target resolution.
+            // Round-4r originally trimmed non-"all" text selectors to the FIRST
+            // candidate. Round-22: that silently half-executed bare plural
+            // instructions like "mark the three R4Zebra tasks done" (only 1 of 3
+            // matched). New rule: when a text selector resolves to MULTIPLE open
+            // candidates, expand to ALL of them (the user named a class); keep
+            // single-match selectors untouched. Index selectors are never
+            // touched. Explicit "first"/"last" singular wording still resolves
+            // to one task (handled by the SINGULAR branch below).
+            val usedIndices = op.targets.any { it.indices.isNotEmpty() }
+            if (!usedIndices && quantifier != QuantifierType.ALL && candidates.isNotEmpty()) {
+                val textTargets = op.targets.mapNotNull { it.text.takeIf { t -> t.isNotBlank() } }
+                if (textTargets.isNotEmpty()) {
+                    val matches = candidates.filter { candidate ->
+                        textTargets.any { needle ->
+                            TaskSelectorEvaluator.normalize(candidate.title).contains(
+                                TaskSelectorEvaluator.normalize(needle)
+                            )
                         }
-                        if (firstMatch != null) {
-                            distinct = listOf(firstMatch)
+                    }
+                    if (matches.isNotEmpty()) {
+                        distinct = if (quantifier == QuantifierType.SINGULAR) {
+                            // Explicit singular wording: one task only.
+                            listOf(matches.first())
+                        } else {
+                            // Round-22 multi-match expansion: bare plural or
+                            // ambiguous text selector that matches several open
+                            // tasks resolves to ALL of them.
+                            matches
                         }
                     }
                 }
@@ -580,10 +591,15 @@ object BulkTaskExecutor {
         }
         
         // Check for singular markers (English + Spanish "first")
+        // Round-22: "the three X", "the two X" etc. are PLURAL quantity wording,
+        // not singular — a bare "the" before a cardinal number must not make the
+        // instruction SINGULAR. Only "the X" where X is not a number/quantity
+        // counts as singular-shaped.
         val singularPatterns = listOf(
             Regex("""\b(first|primera?|primero?)\b"""),
-            Regex("""\bthe\s+\w+\b"""),  // "the X" pattern
-            Regex("""\bone\b""")
+            Regex("""\bone\b"""),
+            // "the <word>" but NOT "the <cardinal>" — "the three tasks" is plural.
+            Regex("""\bthe\s+(?!(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|few|several|couple)\b)\w+\b""")
         )
         
         for (pattern in singularPatterns) {

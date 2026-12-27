@@ -7,16 +7,15 @@ import org.junit.Test
 /**
  * Round 4r: executor-side quantifier awareness tests.
  *
- * When the user says "first" or is ambiguous, text targets resolve to the FIRST
- * candidate only (not all matching). Only "all"-shaped quantifiers (all/every/each,
- * Spanish todas/todos/cada) keep the all-matches behavior; 4q's expansion safeguard
- * still applies when a fragment is present.
+ * Round-22 update: a bare plural text selector that matches MULTIPLE open tasks
+ * now expands to ALL of them (the user named a class). SINGULAR ("first"/"one"/
+ * "the X") still resolves to the first match only; ALL keeps full expansion.
  *
  * Test cases:
  *  1. all=3: "mark all R4Zebra tasks done" resolves 3 (4q safeguard, regression)
  *  2. first=1: "mark the first R4Zebra task done" resolves 1 (first candidate T1)
  *  3. reopen singular=1: "reopen the first R4Zebra task" resolves 1
- *  4. ambiguous=1: "mark R4Zebra tasks done" (no quantifier) resolves 1 (first match)
+ *  4. ambiguous plural=3: "mark R4Zebra tasks done" expands to ALL 3 (Round-22)
  *  5. no expansion for singular: SINGULAR quantifier never triggers expandAllCoverage
  *  6. indices respected with singular quantifier: T2 stays T2
  *  7. spanish all=3: "marca todas las tareas R4Zebra" resolves 3 (bilingual gate)
@@ -173,7 +172,7 @@ class Round4rQuantifierTest {
     }
 
     @Test
-    fun `ambiguous instruction resolves only 1 task (first match, not all)`() {
+    fun `ambiguous bare plural instruction expands to all matching tasks (Round-22)`() {
         val candidates = listOf(
             task("t1", "R4Zebra alpha", isDone = false),
             task("t2", "R4Zebra beta", isDone = false),
@@ -207,12 +206,15 @@ class Round4rQuantifierTest {
         val resolvedPlan = result.getOrThrow()
         assertEquals(1, resolvedPlan.ops.size)
         val op = resolvedPlan.ops[0]
-        
-        // Ambiguous quantifier: resolve to first match only (conservative)
-        assertEquals(1, op.targetIds.size)
-        assertEquals("t1", op.targetIds[0])
-        
-        assertEquals("Complete 1 task(s)", op.summary)
+
+        // Round-22: bare plural text selector matching multiple open tasks
+        // expands to ALL matches — the user named a class, not one member.
+        assertEquals(3, op.targetIds.size)
+        assertTrue(op.targetIds.contains("t1"))
+        assertTrue(op.targetIds.contains("t2"))
+        assertTrue(op.targetIds.contains("t3"))
+
+        assertEquals("Complete 3 task(s)", op.summary)
     }
 
     @Test
@@ -515,5 +517,138 @@ class Round4rQuantifierTest {
         assertTrue(op.targetIds.contains("t1"))
         assertTrue(op.targetIds.contains("t2"))
         assertTrue(op.targetIds.contains("t3"))
+    }
+
+    // ---- Round 22: multi-match expansion ----
+
+    @Test
+    fun `the three R4Zebra tasks expands to all 3 (Round-22 bug fix)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "R4Zebra beta", isDone = false),
+            task("t3", "R4Zebra gamma", isDone = false)
+        )
+
+        // "the three" is plural-quantity wording, NOT singular.
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.AMBIGUOUS,
+            BulkTaskExecutor.extractQuantifier("mark the three R4Zebra tasks as done")
+        )
+
+        val plan = BulkTaskPlan(
+            reply = "Marking 3 R4Zebra tasks done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "R4Zebra")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = candidates,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the three R4Zebra tasks as done"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        // Round-22: plural-quantity wording + multi-match text selector = ALL matches.
+        assertEquals(3, op.targetIds.size)
+        assertTrue(op.targetIds.contains("t1"))
+        assertTrue(op.targetIds.contains("t2"))
+        assertTrue(op.targetIds.contains("t3"))
+        assertEquals("Complete 3 task(s)", op.summary)
+    }
+
+    @Test
+    fun `single-match text selector still resolves exactly 1 task (Round-22)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "Shopping list", isDone = false),
+            task("t3", "Groceries", isDone = false)
+        )
+
+        // Only one task matches "Shopping" — expansion must NOT inflate it.
+        val plan = BulkTaskPlan(
+            reply = "Marking 1 task done.",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "Shopping")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = candidates,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the shopping task done"
+        )
+
+        assertTrue(result.isSuccess)
+        val op = result.getOrThrow().ops[0]
+        assertEquals(1, op.targetIds.size)
+        assertEquals("t2", op.targetIds[0])
+    }
+
+    @Test
+    fun `zero-match text selector fails honestly (Round-22)`() {
+        val candidates = listOf(
+            task("t1", "R4Zebra alpha", isDone = false),
+            task("t2", "Shopping list", isDone = false)
+        )
+
+        val plan = BulkTaskPlan(
+            reply = "",
+            ops = listOf(
+                BulkOp(
+                    verb = "complete",
+                    targets = listOf(
+                        Selector(text = "Nonexistent")
+                    )
+                )
+            )
+        )
+
+        val result = BulkTaskExecutor.preview(
+            plan = plan,
+            allTasks = candidates,
+            candidates = candidates,
+            nowMillis = now,
+            defaultZone = "UTC",
+            userInstruction = "mark the nonexistent task done"
+        )
+
+        // Zero matches must fail, not silently succeed with 0 targets.
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `the two X tasks is not classified singular (Round-22)`() {
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.AMBIGUOUS,
+            BulkTaskExecutor.extractQuantifier("mark the two overdue tasks done")
+        )
+        // But "the first" still is singular.
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.SINGULAR,
+            BulkTaskExecutor.extractQuantifier("mark the first task done")
+        )
+        // And "the task" (non-numeric) is still singular-shaped.
+        assertEquals(
+            BulkTaskExecutor.QuantifierType.SINGULAR,
+            BulkTaskExecutor.extractQuantifier("mark the task done")
+        )
     }
 }
