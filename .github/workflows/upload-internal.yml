@@ -99,3 +99,5 @@ jobs:
 # fsi declaration done, retry upload
 
 # rebuild trigger 2026-12-27 F final
+
+# trigger: ship round 26 entitlement fix (d3233cd) to internal
