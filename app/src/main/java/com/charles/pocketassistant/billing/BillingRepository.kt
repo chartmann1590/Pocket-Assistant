@@ -1,6 +1,7 @@
 package com.charles.pocketassistant.billing
 
 import android.app.Activity
+import android.util.Log
 import com.android.billingclient.api.AcknowledgePurchaseParams
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.BillingClientStateListener
@@ -195,6 +196,8 @@ class PlayBillingRepository(
                 )
                 .build()
         )
+        // Round 24 diagnostics: log responseCode + offer count per type.
+        Log.d("PABilling", "queryProducts[$productType] responseCode=${result.billingResult.responseCode} offers=${result.productDetailsList?.size ?: 0}")
         if (result.billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
             return emptyList()
         }
@@ -233,6 +236,15 @@ class PlayBillingRepository(
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
         )
+        // Round 24 diagnostics: log responseCode + purchasesList size per type, then each purchase.
+        Log.d("PABilling", "queryPurchases[INAPP] responseCode=${inApp.billingResult.responseCode} debugMessage=${inApp.billingResult.debugMessage} purchasesList.size=${inApp.purchasesList?.size ?: 0}")
+        Log.d("PABilling", "queryPurchases[SUBS] responseCode=${subs.billingResult.responseCode} debugMessage=${subs.billingResult.debugMessage} purchasesList.size=${subs.purchasesList?.size ?: 0}")
+        inApp.purchasesList?.forEach { purchase ->
+            Log.d("PABilling", "queryPurchases[INAPP] purchase productIds=${purchase.products} purchaseState=${purchase.purchaseState} isAcknowledged=${purchase.isAcknowledged}")
+        }
+        subs.purchasesList?.forEach { purchase ->
+            Log.d("PABilling", "queryPurchases[SUBS] purchase productIds=${purchase.products} purchaseState=${purchase.purchaseState} isAcknowledged=${purchase.isAcknowledged}")
+        }
         if (inApp.billingResult.responseCode != BillingClient.BillingResponseCode.OK &&
             subs.billingResult.responseCode != BillingClient.BillingResponseCode.OK
         ) {

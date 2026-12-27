@@ -1,5 +1,6 @@
 package com.charles.pocketassistant.billing
 
+import android.util.Log
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,9 +58,17 @@ class EntitlementManager(
     suspend fun refreshIfNeeded(): EntitlementDecision = mutex.withLock {
         val now = System.currentTimeMillis()
         val current = cachedDecision()
-        if (!current.needsReverify && repository.isReady) return current
-        if (!repository.isReady) return current
+        // Round 24 diagnostics: log branch decision.
+        if (!current.needsReverify && repository.isReady) {
+            Log.d("PABilling", "refreshIfNeeded: cached (needsReverify=false, isReady=true) kind=${current.kind} adFree=${current.adFree}")
+            return current
+        }
+        if (!repository.isReady) {
+            Log.d("PABilling", "refreshIfNeeded: cached (isReady=false)")
+            return current
+        }
 
+        Log.d("PABilling", "refreshIfNeeded: querying Play")
         val purchases = repository.queryPurchases()
         val lifetime = purchases.any { it.productId == Products.LIFETIME }
         val sub = purchases.firstOrNull { it.productId == Products.SUBSCRIPTION }
@@ -85,6 +94,7 @@ class EntitlementManager(
             ),
             now,
         )
+        Log.d("PABilling", "refreshIfNeeded: queried lifetime=$lifetime sub=$subExpiry held=$held")
         _state.value = next
         next
     }

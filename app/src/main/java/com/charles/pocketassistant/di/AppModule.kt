@@ -1,6 +1,7 @@
 package com.charles.pocketassistant.di
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -152,7 +153,9 @@ object AppModule {
     ): BillingRepository {
         val client = com.android.billingclient.api.BillingClient.newBuilder(context)
             .setListener(
-                com.android.billingclient.api.PurchasesUpdatedListener { _, _ ->
+                com.android.billingclient.api.PurchasesUpdatedListener { billingResult, purchases ->
+                    // Round 24 diagnostics: log when PurchasesUpdatedListener fires.
+                    Log.d("PABilling", "PurchasesUpdatedListener: responseCode=${billingResult.responseCode} purchasesCount=${purchases?.size ?: 0}")
                     // Purchases are picked up by the next EntitlementManager
                     // re-verify; the Premium screen refreshes after a purchase.
                 }
@@ -168,10 +171,14 @@ object AppModule {
         client.startConnection(
             object : com.android.billingclient.api.BillingClientStateListener {
                 override fun onBillingSetupFinished(billingResult: com.android.billingclient.api.BillingResult) {
+                    // Round 24 diagnostics: log billing setup result.
+                    Log.d("PABilling", "onBillingSetupFinished: responseCode=${billingResult.responseCode} debugMessage=${billingResult.debugMessage}")
                     // Ready state is polled via BillingRepository.isReady.
                 }
 
                 override fun onBillingServiceDisconnected() {
+                    // Round 24 diagnostics: log service disconnection.
+                    Log.d("PABilling", "onBillingServiceDisconnected")
                     // Auto-reconnection is enabled; isReady() flips false until then.
                 }
             }
