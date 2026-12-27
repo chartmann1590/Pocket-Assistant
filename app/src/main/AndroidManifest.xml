@@ -25,6 +25,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- Round 25 diagnostics: count Google accounts to detect multi-account billing mismatch. -->
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
 
     <!-- AICore (Gemini Nano) requires minSdk 31 but we gracefully degrade on older devices -->
     <uses-sdk tools:overrideLibrary="com.google.ai.edge.aicore" />

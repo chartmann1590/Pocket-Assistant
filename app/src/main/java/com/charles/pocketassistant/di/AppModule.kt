@@ -151,6 +151,9 @@ object AppModule {
     fun provideBillingRepository(
         @ApplicationContext context: Context,
     ): BillingRepository {
+        // Round 25 diagnostics: log installer package and signing certificate.
+        logInstallDiagnostics(context)
+
         val client = com.android.billingclient.api.BillingClient.newBuilder(context)
             .setListener(
                 com.android.billingclient.api.PurchasesUpdatedListener { billingResult, purchases ->
@@ -202,4 +205,47 @@ object AppModule {
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     @Provides @Singleton fun provideWorkManager(@ApplicationContext context: Context): WorkManager = WorkManager.getInstance(context)
+
+    /**
+     * Round 25 diagnostics: log installer package name, signing certificate
+     * SHA-256 fingerprint, and Google account count. These help identify why
+     * queryPurchases returns empty on release builds despite Play Console
+     * showing Processed orders.
+     */
+    private fun logInstallDiagnostics(context: Context) {
+        try {
+            // Installer package name (who installed the app).
+            val installer = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getInstallerPackageName(context.packageName)
+            }
+            Log.d("PABilling", "installDiagnostics: installerPackage=$installer")
+
+            // Signing certificate SHA-256 fingerprint.
+            val signatures = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                info.signingInfo?.apkContentsSigners?.map { sig ->
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    digest.digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+                info.signatures?.map { sig ->
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    digest.digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+                }
+            }
+            Log.d("PABilling", "installDiagnostics: signingCerts=${signatures ?: "null"}")
+
+            // Google account count (multiple accounts can cause billing mismatch).
+            val accountManager = android.accounts.AccountManager.get(context)
+            val googleAccounts = accountManager.getAccountsByType("com.google")
+            Log.d("PABilling", "installDiagnostics: googleAccountCount=${googleAccounts.size}")
+        } catch (e: Exception) {
+            Log.w("PABilling", "installDiagnostics: failed to read install info", e)
+        }
+    }
 }
