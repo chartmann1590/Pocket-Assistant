@@ -12,10 +12,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 
 @Singleton
-class LocalLlmEngine @Inject constructor(
-    private val localModelManager: LocalModelManager,
+open class LocalLlmEngine @Inject constructor(
+    private val localModelManager: LocalModelManager?,
     private val parser: AiJsonParser,
-    private val liteRtLmBridge: LiteRtLmBridge
+    private val liteRtLmBridge: LiteRtLmBridge?
 ) {
     companion object {
         private const val TAG = "LocalLlmEngine"
@@ -105,13 +105,14 @@ class LocalLlmEngine @Inject constructor(
                 "T3 | Send report | due 2027-01-05 | done\n"
     }
 
-    fun isAvailable(): Boolean = localModelManager.isModelInstalled()
+    // Open so unit tests can script availability without a real model file.
+    open fun isAvailable(): Boolean = localModelManager!!.isModelInstalled()
 
     suspend fun summarizeAndExtract(text: String): AiExtractionResult {
         if (!isAvailable()) {
             return AiExtractionResult(summary = "Local model is not installed.", classification = "unknown")
         }
-        val modelPath = localModelManager.modelFile().absolutePath
+        val modelPath = localModelManager!!.modelFile().absolutePath
 
         // First attempt with local-optimized prompt
         val prompt = PromptFactory.generalLocal(text)
@@ -165,7 +166,7 @@ class LocalLlmEngine @Inject constructor(
                 reply = "Local model is not installed. I can only answer from stored context after local AI is set up."
             )
         }
-        val modelPath = localModelManager.modelFile().absolutePath
+        val modelPath = localModelManager!!.modelFile().absolutePath
 
         // Use local-optimized prompt
         val prompt = PromptFactory.assistantChatLocal(question, context, allowActions)
@@ -213,10 +214,10 @@ class LocalLlmEngine @Inject constructor(
         if (!isAvailable()) {
             return Result.failure(RuntimeException("Local model is not installed."))
         }
-        val modelPath = localModelManager.modelFile().absolutePath
+        val modelPath = modelPathForBulkPlan()
         
         // Round-4k: fetch context window and compute budget.
-        val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+        val profileId = profileIdForBulkPlan()
         val contextWindow = LiteRtLmBridge.contextForProfile(profileId)
         val maxPrompt = PromptFactory.maxPromptTokens(contextWindow)
         
@@ -252,16 +253,106 @@ class LocalLlmEngine @Inject constructor(
         }
         
         Log.d(TAG, "Bulk plan prompt length=${prompt.length} chars, est $finalTokens tokens (max $maxPrompt), candidates=$candidateCount, includeCandidates=$useCandidates")
-        val output = runPrompt(modelPath, prompt).getOrElse { error ->
-            Log.e(TAG, "Bulk plan request failed", error)
-            return Result.failure(RuntimeException(readableFailure(error)))
+
+        // Round-23: GPU->CPU retry. On-device evidence (Sakura, Pixel 8 Pro,
+        // Dec 26) showed the GPU backend degenerating bulk-plan output into
+        // echoed fragments while the CPU route produced a clean JSON plan.
+        // Contract:
+        //  - attempt 1: pin "GPU"; parse; on a VALID plan return it (never
+        //    retried). An honest zero-match plan (parsed JSON with empty ops,
+        //    i.e. Invalid NO_OPS) also passes through un-retried — it parsed,
+        //    the model just proposed nothing; the ViewModel surfaces it exactly
+        //    as today (localized nothing-changed line),
+        //  - attempt 2 (ONLY when attempt 1 is INVALID with a garbling code —
+        //    NO_JSON / BAD_JSON / INVALID_PLAN — or the parser threw): pin
+        //    "CPU" and retry the SAME prompt exactly once,
+        //  - if the CPU output is also invalid (or the bridge itself fails),
+        //    surface the same honest failure as today — nothing changes.
+        // Engine-side parse uses BulkTaskPlanParser, the same single validation
+        // point the ViewModel uses, so "garbled" here means "the ViewModel
+        // would reject it too".
+        val profileIdForGen = profileIdForBulkPlan()
+        // Round-23: attempt 1 pins "GPU" explicitly (runPrompt's null backend
+        // means the bridge's default order, which is not a clean GPU attempt).
+        // If the GPU bridge itself fails, surface the honest failure as today.
+        val gpuOutput = generateOnBackend(modelPath, prompt, profileIdForGen, "GPU")
+        if (gpuOutput == null) {
+            Log.e(TAG, "Bulk plan GPU request failed at bridge level")
+            return Result.failure(RuntimeException("The local model failed to run on this device."))
         }
-        val cleaned = cleanModelOutput(output)
+        val cleaned = cleanModelOutput(gpuOutput)
         if (cleaned.isBlank()) {
             return Result.failure(RuntimeException("The local model did not return a response."))
         }
         Log.d(TAG, "Bulk plan raw output (${cleaned.length} chars): ${cleaned.take(200)}")
-        return Result.success(cleaned)
+        val gpuPlan = runCatching {
+            com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(cleaned)
+        }.getOrNull()
+        if (gpuPlan is com.charles.pocketassistant.ai.tasks.PlanResult.Valid) {
+            return Result.success(cleaned)
+        }
+        if (gpuPlan is com.charles.pocketassistant.ai.tasks.PlanResult.Invalid &&
+            gpuPlan.code == com.charles.pocketassistant.ai.tasks.PlanReason.NO_OPS
+        ) {
+            // Round-23: honest zero-match — the JSON parsed fine, the model
+            // just proposed no operations ("if nothing matches, say so in
+            // 'reply' and return ops: []"). This is NOT garbling: pass the
+            // cleaned text through and let the ViewModel surface it exactly
+            // as today (localized nothing-changed line). Never retry it.
+            Log.i(TAG, "Bulk plan GPU output is an honest zero-match (NO_OPS); passing through without retry")
+            return Result.success(cleaned)
+        }
+        if (gpuPlan == null) {
+            // Parser threw unexpectedly — fall through to the CPU retry as a
+            // safety net; the CPU parse below decides the outcome.
+            Log.w(TAG, "Bulk plan GPU output parse threw unexpectedly, trying CPU once")
+        } else {
+            Log.w(TAG, "Bulk plan GPU output invalid (${(gpuPlan as com.charles.pocketassistant.ai.tasks.PlanResult.Invalid).code}), retrying same prompt once on CPU")
+        }
+
+        // Exactly one retry, pinned to CPU, same prompt.
+        val cpuOutput = generateOnBackend(modelPath, prompt, profileIdForGen, "CPU")
+        if (cpuOutput == null) {
+            Log.e(TAG, "Bulk plan CPU retry failed at bridge level; surfacing original GPU failure")
+            return Result.failure(RuntimeException(bulkPlanFailureMessage(gpuPlan)))
+        }
+        val cpuCleaned = cleanModelOutput(cpuOutput)
+        if (cpuCleaned.isBlank()) {
+            Log.w(TAG, "Bulk plan CPU retry returned blank output; surfacing original GPU failure")
+            return Result.failure(RuntimeException(bulkPlanFailureMessage(gpuPlan)))
+        }
+        Log.d(TAG, "Bulk plan CPU retry output (${cpuCleaned.length} chars): ${cpuCleaned.take(200)}")
+        val cpuPlan = runCatching {
+            com.charles.pocketassistant.ai.tasks.BulkTaskPlanParser.parse(cpuCleaned)
+        }.getOrNull()
+        return when {
+            cpuPlan is com.charles.pocketassistant.ai.tasks.PlanResult.Valid -> Result.success(cpuCleaned)
+            cpuPlan is com.charles.pocketassistant.ai.tasks.PlanResult.Invalid &&
+                cpuPlan.code == com.charles.pocketassistant.ai.tasks.PlanReason.NO_OPS -> {
+                // CPU also answered with an honest zero-match: pass it through
+                // (the ViewModel posts the localized nothing-changed line).
+                // The single retry is spent either way — no further attempts.
+                Log.i(TAG, "Bulk plan CPU retry is an honest zero-match (NO_OPS); passing through")
+                Result.success(cpuCleaned)
+            }
+            else -> {
+                Log.e(TAG, "Bulk plan CPU retry also invalid; surfacing honest failure")
+                Result.failure(RuntimeException(bulkPlanFailureMessage(cpuPlan ?: gpuPlan)))
+            }
+        }
+    }
+
+    /**
+     * Round-23: the honest failure message for a rejected bulk plan. When both
+     * attempts were invalid, the message names both backends so the user knows
+     * the retry already happened.
+     */
+    private fun bulkPlanFailureMessage(plan: com.charles.pocketassistant.ai.tasks.PlanResult?): String {
+        val message = when (plan) {
+            is com.charles.pocketassistant.ai.tasks.PlanResult.Invalid -> plan.message
+            else -> "the local model did not return a valid plan"
+        }
+        return "The local model could not produce a valid bulk plan after one CPU retry. $message"
     }
 
     /**
@@ -288,8 +379,8 @@ class LocalLlmEngine @Inject constructor(
         if (!isAvailable()) {
             return "Local model is not installed."
         }
-        val modelPath = localModelManager.modelFile().absolutePath
-        val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+        val modelPath = localModelManager!!.modelFile().absolutePath
+        val profileId = runCatching { localModelManager!!.settings.first().selectedLocalModelId }.getOrNull()
         val contextWindow = LiteRtLmBridge.contextForProfile(profileId)
         val prompts = listOf(
             SelfTestPrompt(
@@ -327,7 +418,7 @@ class LocalLlmEngine @Inject constructor(
         // Route A: official pattern on GPU. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route A: official pattern GPU ===")
         val aResults = runSelfTestRoute("A", modelPath, profileId, prompts, backendName = "GPU")
-        val aBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        val aBackend = runCatching { liteRtLmBridge!!.currentBackend() }.getOrElse { "?" }
         routeResults += RouteResult("A", "official", aBackend, aResults)
         if (aResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "A")
@@ -336,7 +427,7 @@ class LocalLlmEngine @Inject constructor(
         // Route B: official pattern on CPU. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route B: official pattern CPU ===")
         val bResults = runSelfTestRoute("B", modelPath, profileId, prompts, backendName = "CPU")
-        val bBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        val bBackend = runCatching { liteRtLmBridge!!.currentBackend() }.getOrElse { "?" }
         routeResults += RouteResult("B", "official", bBackend, bResults)
         if (bResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "B")
@@ -345,7 +436,7 @@ class LocalLlmEngine @Inject constructor(
         // Route C: fully default config on default backend order. Short-circuit on full pass.
         Log.i("LocalLlmSelfTest", "=== Route C: default config, default backend ===")
         val cResults = runSelfTestRoute("C", modelPath, profileId, prompts, backendName = null, useDefaultConfig = true)
-        val cBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        val cBackend = runCatching { liteRtLmBridge!!.currentBackend() }.getOrElse { "?" }
         routeResults += RouteResult("C", "default", cBackend, cResults)
         if (cResults.all { it.passed }) {
             return summarizeRoutes(routeResults, contextWindow, "C")
@@ -355,7 +446,7 @@ class LocalLlmEngine @Inject constructor(
         // Run only if A/B/C did not fully pass.
         Log.i("LocalLlmSelfTest", "=== Route D: legacy route, default backend ===")
         val dResults = runSelfTestRoute("D", modelPath, profileId, prompts, backendName = null, useLegacyRoute = true)
-        val dBackend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+        val dBackend = runCatching { liteRtLmBridge!!.currentBackend() }.getOrElse { "?" }
         routeResults += RouteResult("D", "legacy", dBackend, dResults)
 
         return summarizeRoutes(routeResults, contextWindow, null)
@@ -406,21 +497,21 @@ class LocalLlmEngine @Inject constructor(
     ): List<SelfTestResult> {
         val tag = "LocalLlmSelfTest"
         // Reset engine to start from clean state (ensures backend switch actually happens).
-        liteRtLmBridge.resetEngine()
+        liteRtLmBridge!!.resetEngine()
         val results = mutableListOf<SelfTestResult>()
         for (spec in prompts) {
             val startedAt = System.currentTimeMillis()
             val outcome = runCatching {
                 when {
-                    useDefaultConfig -> liteRtLmBridge.generateDefault(modelPath, spec.prompt, profileId, backendName)
-                    useLegacyRoute -> liteRtLmBridge.generate(modelPath, spec.prompt, profileId, backendName)
-                    else -> liteRtLmBridge.generateOfficial(modelPath, spec.prompt, profileId, backendName)
+                    useDefaultConfig -> liteRtLmBridge!!.generateDefault(modelPath, spec.prompt, profileId, backendName)
+                    useLegacyRoute -> liteRtLmBridge!!.generate(modelPath, spec.prompt, profileId, backendName)
+                    else -> liteRtLmBridge!!.generateOfficial(modelPath, spec.prompt, profileId, backendName)
                 }
             }
             val raw = outcome.getOrNull().orEmpty()
             val elapsed = System.currentTimeMillis() - startedAt
             val passed = outcome.isSuccess && spec.check(cleanModelOutput(raw))
-            val backend = runCatching { liteRtLmBridge.currentBackend() }.getOrElse { "?" }
+            val backend = runCatching { liteRtLmBridge!!.currentBackend() }.getOrElse { "?" }
             // Capture exception class+message for honest failure reporting.
             val errorDetail = outcome.exceptionOrNull()?.let { e ->
                 "${e::class.java.simpleName}: ${e.message?.take(80)}"
@@ -523,16 +614,53 @@ class LocalLlmEngine @Inject constructor(
         runCatching {
             // Round-4c: the bridge needs the selected profile id to size the context
             // window. All profiles share one filename, so the path alone cannot tell them apart.
-            val profileId = runCatching { localModelManager.settings.first().selectedLocalModelId }.getOrNull()
+            val profileId = runCatching { localModelManager!!.settings.first().selectedLocalModelId }.getOrNull()
             // Round-4h: switch to generateOfficial (official pattern with systemInstruction).
             // Fall back to legacy generate() if the official pattern fails.
             runCatching {
-                liteRtLmBridge.generateOfficial(modelPath, prompt, profileId, null)
+                liteRtLmBridge!!.generateOfficial(modelPath, prompt, profileId, null)
             }.getOrElse { officialError ->
                 Log.w(TAG, "Official pattern failed, falling back to legacy", officialError)
-                liteRtLmBridge.generate(modelPath, prompt, profileId)
+                liteRtLmBridge!!.generate(modelPath, prompt, profileId)
             }
         }
+    }
+
+    /**
+     * Round-23: the seam the GPU->CPU bulk-plan retry goes through. Generates
+     * with an explicit backend pin ("GPU" or "CPU"); returns null when the
+     * bridge itself fails (as opposed to returning garbled text). Overridable
+     * so unit tests can script fake generations without native LiteRT libs.
+     */
+    protected open suspend fun generateOnBackend(
+        modelPath: String,
+        prompt: String,
+        profileId: String?,
+        backendName: String,
+    ): String? = withContext(Dispatchers.IO) {
+        val result = runCatching {
+            liteRtLmBridge!!.generateOfficial(modelPath, prompt, profileId, backendName)
+        }.getOrNull()
+        if (result == null) {
+            Log.w(TAG, "generateOfficial($backendName) failed or returned no output")
+        }
+        result
+    }
+
+    /**
+     * Round-23: seam for unit tests to provide a model path without a real
+     * LocalModelManager. Returns a fake path in test mode.
+     */
+    protected open fun modelPathForBulkPlan(): String {
+        return localModelManager!!.modelFile().absolutePath
+    }
+
+    /**
+     * Round-23: seam for unit tests to provide a profile ID without a real
+     * LocalModelManager. Returns null in test mode.
+     */
+    protected open suspend fun profileIdForBulkPlan(): String? {
+        return runCatching { localModelManager!!.settings.first().selectedLocalModelId }.getOrNull()
     }
 
     private fun readableFailure(error: Throwable): String {
