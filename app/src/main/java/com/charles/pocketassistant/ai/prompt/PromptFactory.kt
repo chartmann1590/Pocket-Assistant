@@ -4,8 +4,51 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.max
 
 object PromptFactory {
+
+    /**
+     * Rough token estimate for the local model context budget.
+     * Round-4l: honest estimator — a digit run costs at least 1 token per 2
+     * digits (dates/ids tokenize badly: "2027-06-20" is 4-6 tokens, not 3),
+     * non-digit text costs chars/3 rounded up. Errs HIGH so the caller never
+     * certifies an overflowing prompt. Pure function for unit tests.
+     */
+    fun estimateTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        var tokens = 0
+        var i = 0
+        while (i < text.length) {
+            if (text[i].isDigit()) {
+                var run = 0
+                while (i < text.length && text[i].isDigit()) {
+                    run++
+                    i++
+                }
+                // No better than 1 token per 2 digits, rounded up.
+                tokens += (run + 1) / 2
+            } else {
+                var run = 0
+                while (i < text.length && !text[i].isDigit()) {
+                    run++
+                    i++
+                }
+                tokens += (run + 2) / 3
+            }
+        }
+        return tokens
+    }
+
+    /**
+     * Compute max prompt tokens given a context window.
+     * Reserves 512 tokens for output + 10% safety margin.
+     */
+    fun maxPromptTokens(contextWindow: Int): Int {
+        val outputReserve = 512
+        val safetyMargin = (contextWindow * 0.1).toInt()
+        return max(0, contextWindow - outputReserve - safetyMargin)
+    }
 
     // ── Full schema used by larger models (Ollama) ──────────────────────
     private const val SCHEMA = """
@@ -108,8 +151,9 @@ $text
     // ── Date/time helper ────────────────────────────────────────────────
 
     private fun currentDateTime(): String {
-        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
-        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+        val now = java.time.ZonedDateTime.now()
+        val date = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
+        val time = now.format(DateTimeFormatter.ofPattern("h:mm a z", Locale.US))
         return "$date at $time"
     }
 
@@ -232,4 +276,146 @@ Question: $question
 
 Reply as JSON: {"reply":"your answer","actions":[],"references":[]}
 """.trimIndent()
+
+    // ── Bulk task operations (round 4) ─────────────────────────────────
+
+    /**
+     * Plan schema the model returns for bulk task operations. Deliberately small:
+     * no free-form titles in edit/complete/delete (the app resolves targets by
+     * selector and shows real titles in the preview), so a small local model
+     * has one job — fill in ops + selectors.
+     *
+     * The candidate list is the ONLY place task ids appear; the model never
+     * sees or writes task ids. It picks indices (T1..Tn) or uses selectors.
+     * "list" is answered by the app rendering the DB — the model only shapes
+     * the selector.
+     */
+    private const val TASK_PLAN_SCHEMA = """
+{
+  "reply": "short one-line summary of what you propose",
+  "ops": [
+    {
+      "verb": "create | complete | reopen | reschedule | edit | delete | list",
+      "title": "new task title (create only)",
+      "notes": "notes text (create: initial notes; edit: see notesMode)",
+      "notesMode": "replace | append (edit only)",
+      "dueAt": "ISO-8601 local like 2027-03-25T09:00 (create/reschedule)",
+      "recurrence": "annual | none (create/edit, optional)",
+      "targets": [{"selector": "open | done | overdue | today | this_week | no_date | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD", "text": "keyword or empty", "recurrence": "annual | none", "indices": ["T1", "T2"]}],
+      "shiftDays": 7, "shiftWeeks": -1
+    }
+  ]
+}
+"""
+
+    /**
+     * Prompt for bulk task operations. The candidate list is pre-filtered by the
+     * app (keyword/date/recurrence prefilter, capped) — indices T1..Tn refer to
+     * that list only. English + Spanish examples cover all six verbs; creating
+     * new tasks uses the same plan shape (verb "create") so it is previewed
+     * and undoable like every other op.
+     *
+     * [includeCandidates]: when false, omit the T1..Tn list and rely on
+     * selector-only instructions. Used when the candidate list would blow the
+     * prompt budget at large task counts (228+).
+     */
+    fun taskPlan(
+        question: String,
+        candidates: String,
+        allowCreateHint: Boolean,
+        includeCandidates: Boolean = true
+    ): String {
+        val createHint = if (allowCreateHint) """
+- To create NEW tasks, use verb "create" with title (and dueAt/recurrence when known). New tasks go through the same preview.
+""" else ""
+        
+        val candidateSection = if (includeCandidates) """
+Candidate list:
+$candidates
+""" else ""
+        
+        return """
+You are Pocket Assistant. Today is ${currentDateTime()} (device local time).
+You help the user manage their tasks — in bulk when asked. Nothing executes until the user confirms a preview.
+
+Rules:
+${if (includeCandidates) """- Only act on EXISTING tasks from the numbered candidate list. Use their T-numbers in "indices" when the user points at specific tasks.
+- If the user describes a group ("all overdue bills", "everything about the dentist"), use a selector instead of indices.
+- When the user says "all X tasks" (e.g. "mark all R4Zebra tasks done"), use a single target with "text" only — NOT indices. The app will expand to all matching candidates automatically.
+- Never invent task ids or tasks not in the candidate list (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
+""" else """- Use selectors to target task groups (status, text keywords, date windows, recurrence). The app resolves selectors to real tasks.
+- When the user says "all X tasks", use a single target with "text" only (no indices). The app will expand to all matching candidates.
+- Do not use indices (T1..Tn) — they are not available in this request.
+- Never invent task ids (except verb "create", which makes new ones). If nothing matches, say so in "reply" and return ops: [].
+"""}- Selector values: the ONLY allowed selectors are "open", "done", "overdue", "today", "this_week", "no_date", an exact date "YYYY-MM-DD", or a date window "YYYY-MM-DD..YYYY-MM-DD". Any other selector value is rejected.
+- The "selector" field is NEVER an index token (T1, T2, ...); index tokens go ONLY in the "indices" list of a target.
+- Dates: always absolute ISO-8601 local (2026-12-20T09:00), never "tomorrow".
+- Reschedule: use "dueAt" to move to an exact time, or "shiftDays"/"shiftWeeks" (negative = earlier) to shift keeping the time of day.
+- Edit: "title" renames, "notes"+"notesMode":"append" adds to existing notes, "notesMode":"replace" overwrites them.
+- Delete is only for tasks the user clearly wants gone. When unsure, prefer edit or ask in "reply".
+- Reopen: use verb "reopen" for requests like "reopen", "uncomplete", "mark as not done", "un-mark". Reopen targets DONE tasks — always use selector "done" (plus optional "text") so the model never tries to reopen open tasks. Reopening is previewed and undoable like every other op.
+- Recurrence: omit the "recurrence" field unless the user explicitly asks to filter by recurrence (e.g. "all annual tasks", "every recurring event"). Do NOT pad targets with "recurrence":"none" — it is unnecessary and should be omitted.
+- Reply language: ALWAYS write the "reply" field in the SAME language the user wrote their request in. English request → English reply; Spanish request (e.g. "marca todas las tareas vencidas como completadas") → Spanish reply (e.g. "Marcando las 2 tareas vencidas como completadas."). The JSON keys, verbs, selectors, and dates stay exactly as specified above — only the reply text follows the user's language.
+${createHint.trim()}
+Schema:
+${TASK_PLAN_SCHEMA.trim()}
+
+Examples (EN/ES):
+User: "mark all overdue tasks done" / "marca todas las tareas vencidas como hechas"
+${if (includeCandidates) """Candidates: T1 Pay electric bill (overdue, due 2026-12-01), T2 Renew library card (overdue, due 2026-12-05), T3 Dentist (due today)
+Output: {"reply":"Marking 2 overdue tasks done.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+""" else """Output: {"reply":"Marking overdue tasks done.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+"""}
+User: "marca todas las tareas vencidas como completadas" (Spanish request → Spanish reply)
+${if (includeCandidates) """Candidates: T1 Pagar recibo de luz (vencida, due 2026-12-01), T2 Renovar tarjeta de biblioteca (vencida, due 2026-12-05), T3 Dentista (due hoy)
+Output: {"reply":"Marcando las 2 tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+""" else """Output: {"reply":"Marcando las tareas vencidas como completadas.","ops":[{"verb":"complete","targets":[{"selector":"overdue"}]}]}
+"""}
+User: "marca todas las tareas R4Zebra como completadas"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marcando 3 tareas R4Zebra como completadas.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Marcando tareas R4Zebra como completadas.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+"""}
+User: "move everything about the dentist to next Friday 9am" / "mueve todo lo del dentista al viernes que viene a las 9"
+${if (includeCandidates) """Candidates: T1 Dentist cleaning (due 2026-12-22T10:00), T2 Dental insurance call (due 2027-01-05T09:30)
+Output: {"reply":"Moving 2 dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist"}],"dueAt":"2026-12-25T09:00"}]}
+""" else """Output: {"reply":"Moving dentist tasks to Friday 2026-12-25 09:00.","ops":[{"verb":"reschedule","targets":[{"text":"dentist"}],"dueAt":"2026-12-25T09:00"}]}
+"""}
+User: "shift all annual events back 1 week" / "corre todos los eventos anuales una semana más tarde"
+${if (includeCandidates) """Candidates: T1 Wedding anniversary (annual, due 2027-03-25T18:00), T2 Mom birthday (annual, due 2027-06-10T09:00)
+Output: {"reply":"Shifting 2 annual events +7 days, same times.","ops":[{"verb":"reschedule","targets":[{"recurrence":"annual"}],"shiftWeeks":1}]}
+""" else """Output: {"reply":"Shifting annual events +7 days, same times.","ops":[{"verb":"reschedule","targets":[{"recurrence":"annual"}],"shiftWeeks":1}]}
+"""}
+User: "add a note to my tax tasks: filed electronically" / "añade una nota a mis tareas de impuestos: presentadas electrónicamente"
+${if (includeCandidates) """Candidates: T1 Tax filing reminder (due 2027-04-15T09:00)
+Output: {"reply":"Adding a note to 1 tax task.","ops":[{"verb":"edit","targets":[{"text":"tax"}],"notes":"filed electronically","notesMode":"append"}]}
+""" else """Output: {"reply":"Adding a note to tax tasks.","ops":[{"verb":"edit","targets":[{"text":"tax"}],"notes":"filed electronically","notesMode":"append"}]}
+"""}
+User: "create two tasks: renew passport on 2027-02-01 and book hotel for Madrid trip" / "crea dos tareas: renovar el pasaporte el 1 de febrero de 2027 y reservar hotel para el viaje a Madrid"
+Output: {"reply":"Creating 2 tasks.","ops":[{"verb":"create","title":"Renew passport","dueAt":"2027-02-01T09:00"},{"verb":"create","title":"Book hotel for Madrid trip"}]}
+${if (includeCandidates) """
+User: "delete the old gym tasks" / "borra las tareas viejas del gimnasio"
+Candidates: T1 Gym membership renewal (due 2025-01-10), T2 Cancel gym trial (overdue, due 2026-11-01)
+Output: {"reply":"I will delete both gym tasks. Confirm to proceed.","ops":[{"verb":"delete","targets":[{"indices":["T1","T2"]}]}]}
+""" else ""}
+User: "reopen all R4Zebra tasks" / "reabre todas las tareas R4Zebra"
+${if (includeCandidates) """Candidates: T1 R4Zebra smoke test (done), T2 R4Zebra undo check (done)
+Output: {"reply":"Reopening 2 R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Reopening R4Zebra tasks.","ops":[{"verb":"reopen","targets":[{"selector":"done","text":"R4Zebra"}]}]}
+"""}
+User: "mark all R4Zebra tasks done" / "marca todas las tareas R4Zebra como hechas"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marking 3 R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+""" else """Output: {"reply":"Marking R4Zebra tasks done.","ops":[{"verb":"complete","targets":[{"text":"R4Zebra"}]}]}
+"""}
+User: "mark the first R4Zebra task done" / "marca la primera tarea R4Zebra como hecha"
+${if (includeCandidates) """Candidates: T1 R4Zebra alpha (open), T2 R4Zebra beta (open), T3 R4Zebra gamma (open)
+Output: {"reply":"Marking the first R4Zebra task done.","ops":[{"verb":"complete","targets":[{"indices":["T1"]}]}]}
+""" else """Output: {"reply":"Marking the first R4Zebra task done.","ops":[{"verb":"complete","targets":[{"indices":["T1"]}]}]}
+"""}
+$candidateSection
+User request: $question
+Return JSON only, no markdown.
+""".trimIndent()
+    }
 }

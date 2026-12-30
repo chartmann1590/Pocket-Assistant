@@ -74,10 +74,10 @@ class TasksScreenTest {
     @Test
     fun tasks_emptyState_showsForToday() {
         composeRule.waitUntil(5000) {
-            composeRule.onAllNodes(hasText("No tasks for today"))
+            composeRule.onAllNodes(hasText("No tasks due today"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("No tasks for today").assertIsDisplayed()
+        composeRule.onNodeWithText("No tasks due today").assertIsDisplayed()
     }
 
     @Test
@@ -183,6 +183,9 @@ class TasksScreenTest {
                 )
             )
         }
+        // Round-3c: tomorrow's task lands in Upcoming, not Today
+        composeRule.onNodeWithText("Upcoming").performClick()
+        composeRule.waitForIdle()
         composeRule.waitUntil(5000) {
             composeRule.onAllNodes(hasText("Due Date Task"))
                 .fetchSemanticsNodes().isNotEmpty()

@@ -27,9 +27,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
+import com.charles.pocketassistant.R
 
 data class CrossPromoApp(
     val name: String,
@@ -66,10 +68,10 @@ fun MoreAppsScreen(nav: NavHostController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("More from this developer") },
+                title = { Text(stringResource(R.string.moreapps_title)) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.Filled.ArrowBack, contentDescription = stringResource(R.string.moreapps_content_desc_back))
                     }
                 }
             )
@@ -103,7 +105,7 @@ fun MoreAppsScreen(nav: NavHostController) {
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Get")
+                            Text(stringResource(R.string.moreapps_get_button))
                         }
                     }
                 }

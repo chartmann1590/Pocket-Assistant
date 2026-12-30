@@ -23,10 +23,12 @@ WHAT YOU CAN DO
 
 • Import easily — Share text, images, or PDFs into the app, or add content from gallery, files, camera, scan, or handwriting.
 • Understand at a glance — On-device text recognition and AI extraction help surface summaries, dates, amounts, and key facts (quality depends on your chosen AI mode and model).
-• Stay on top of tasks — Turn extracted items into tasks you can track from the dedicated tasks view.
+• Stay on top of tasks — Turn extracted items into tasks you can track from the dedicated tasks view. Manage many tasks at once with plain-language bulk edits (reschedule, complete, delete) — always with a preview, confirmation, and undo.
 • Never miss the important dates — Schedule reminders and optionally work with your calendar when you allow those permissions.
 • Chat with context — Talk to the assistant about what you’ve saved; it can propose actions like reminders with your confirmation.
 • Your choice of AI — Run locally with downloadable models when you want on-device processing, or connect to your own Ollama server when you prefer. Auto mode picks what’s available.
+• Move your data — Import and export tasks as JSON (lossless), plus ICS and CSV with clear in-app limits on what those formats cannot preserve.
+• Spanish included — The full interface and AI task commands work in Spanish; switch language in your device or app settings.
 • Dark and light themes — Comfortable reading day or night.
 
 PRIVACY & CONTROL

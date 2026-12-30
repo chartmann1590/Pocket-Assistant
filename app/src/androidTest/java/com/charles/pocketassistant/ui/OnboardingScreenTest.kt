@@ -9,10 +9,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.charles.pocketassistant.data.datastore.AiMode
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import javax.inject.Inject
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -104,5 +106,27 @@ class OnboardingScreenTest {
         composeRule.waitForIdle()
         // At least the default model should be visible
         composeRule.onNodeWithText("Choose model").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun onboarding_skipButton_existsAndCompletesOnboarding() {
+        // Round-4: skip button must be visible even when no AI is set up
+        composeRule.onNodeWithText("Skip for now — set up AI later").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now — set up AI later").performClick()
+        composeRule.waitForIdle()
+        // Verify onboarding is marked complete
+        val completed = runBlocking { settingsStore.settings.first().onboardingComplete }
+        assert(completed) { "Skip button must mark onboarding complete" }
+    }
+
+    @Test
+    fun onboarding_skipButton_setsAiModeToLocal() {
+        // Round-4: skip must leave aiMode as LOCAL (honest "model not installed" state)
+        composeRule.onNodeWithText("Skip for now — set up AI later").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val mode = runBlocking { settingsStore.settings.first().aiMode }
+        assert(mode == AiMode.LOCAL) {
+            "Skip must keep aiMode LOCAL, got $mode"
+        }
     }
 }

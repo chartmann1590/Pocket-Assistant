@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.charles.pocketassistant.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,22 +33,22 @@ class NotificationHelper @Inject constructor(
      */
     fun createChannels() {
         val channels = listOf(
-            NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Appointment and event reminders"
+            NotificationChannel(CHANNEL_REMINDERS, context.getString(R.string.reminder_channel_name), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.reminder_channel_description)
                 enableVibration(true)
             },
-            NotificationChannel(CHANNEL_BILLS, "Bill Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Bill due date alerts"
+            NotificationChannel(CHANNEL_BILLS, context.getString(R.string.notification_bill_channel_name), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = context.getString(R.string.notification_bill_channel_description)
                 enableVibration(true)
             },
-            NotificationChannel(CHANNEL_TASKS, "Tasks", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Task deadlines and updates"
+            NotificationChannel(CHANNEL_TASKS, context.getString(R.string.notification_tasks_channel_name), NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = context.getString(R.string.notification_tasks_channel_description)
             },
-            NotificationChannel(CHANNEL_AI, "AI Processing", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "AI analysis completion updates"
+            NotificationChannel(CHANNEL_AI, context.getString(R.string.notification_ai_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
+                description = context.getString(R.string.notification_ai_channel_description)
             },
-            NotificationChannel(CHANNEL_IMPORT, "Import", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Document import status"
+            NotificationChannel(CHANNEL_IMPORT, context.getString(R.string.notification_import_channel_name), NotificationManager.IMPORTANCE_LOW).apply {
+                description = context.getString(R.string.notification_import_channel_description)
             }
         )
         manager.createNotificationChannels(channels)
@@ -94,10 +95,11 @@ class NotificationHelper @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (amount.isNotBlank()) "$vendor — $amount due" else "$vendor bill due"
+        val title = if (amount.isNotBlank()) context.getString(R.string.notification_bill_due_title_amount, vendor, amount)
+            else context.getString(R.string.notification_bill_due_title, vendor)
         val notification = NotificationCompat.Builder(context, CHANNEL_BILLS)
             .setContentTitle(title)
-            .setContentText("Due $dueDate. Tap to view details.")
+            .setContentText(context.getString(R.string.notification_bill_due_body, dueDate))
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -121,7 +123,7 @@ class NotificationHelper @Inject constructor(
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_AI)
-            .setContentTitle("AI analysis complete")
+            .setContentTitle(context.getString(R.string.notification_ai_complete_title))
             .setContentText(summary.take(100))
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentIntent(pendingIntent)

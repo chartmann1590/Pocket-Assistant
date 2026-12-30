@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.charles.pocketassistant.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -58,16 +59,16 @@ class ReminderReceiver : BroadcastReceiver() {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // Ensure channels exist
         val channels = listOf(
-            NotificationChannel("reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel("reminders", context.getString(R.string.reminder_channel_name), NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
             },
-            NotificationChannel("bills", "Bill Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel("bills", context.getString(R.string.notification_bill_channel_name), NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
             }
         )
         manager.createNotificationChannels(channels)
 
-        val title = intent.getStringExtra("title") ?: "Pocket Assistant Reminder"
+        val title = intent.getStringExtra("title") ?: context.getString(R.string.reminder_default_title)
         val id = intent.getStringExtra("id") ?: "0"
 
         // Determine channel based on content
@@ -86,7 +87,7 @@ class ReminderReceiver : BroadcastReceiver() {
         }
 
         val notification = NotificationCompat.Builder(context, channel)
-            .setContentTitle(if (isBill) "Bill Due" else "Reminder")
+            .setContentTitle(context.getString(if (isBill) R.string.reminder_bill_due_title else R.string.reminder_title))
             .setContentText(title)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentIntent(pendingIntent)

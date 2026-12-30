@@ -25,6 +25,7 @@ class AppOpenAdManager @Inject constructor(
 
     companion object {
         private const val TAG = "AppOpenAdManager"
+        private const val GATE_TAG = "AdGate"
         private const val EXPIRY_MILLIS = 4 * 60 * 60 * 1000L // 4 hours
     }
 
@@ -62,7 +63,15 @@ class AppOpenAdManager @Inject constructor(
     // ── Load / Show ──────────────────────────────────────────────────
 
     fun loadAd() {
-        if (!adManager.adsEnabled) return
+        if (!adManager.adsEnabled) {
+            Log.d(GATE_TAG, "App-open load skipped: ads disabled")
+            return
+        }
+        if (adManager.isAdFree()) {
+            Log.d(GATE_TAG, "App-open load SKIPPED: ad-free (appOpenAd cleared)")
+            appOpenAd = null
+            return
+        }
         if (isLoadingAd || isAdAvailable()) return
         val adUnitId = BuildConfig.ADMOB_OPEN_AD_ID
         if (adUnitId.isBlank()) return
@@ -96,7 +105,10 @@ class AppOpenAdManager @Inject constructor(
 
     private fun showAdIfAvailable() {
         if (isShowingAd) return
-        if (adManager.isAdFree()) return
+        if (adManager.isAdFree()) {
+            Log.d(GATE_TAG, "App-open show SKIPPED: ad-free")
+            return
+        }
         if (!isAdAvailable()) {
             loadAd()
             return

@@ -47,6 +47,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
+import com.charles.pocketassistant.R
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,7 +93,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
             TopAppBar(
                 title = {
                     Column {
-                        Text("Assistant", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.assistant_title), fontWeight = FontWeight.Bold)
                         if (state.currentThreadTitle.isNotBlank() && state.currentThreadTitle != "New chat") {
                             Text(
                                 state.currentThreadTitle,
@@ -105,15 +107,15 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                 },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.assistant_back))
                     }
                 },
                 actions = {
                     IconButton(onClick = { showHistory = true }) {
-                        Icon(Icons.Outlined.History, contentDescription = "History")
+                        Icon(Icons.Outlined.History, contentDescription = stringResource(R.string.assistant_history))
                     }
                     IconButton(onClick = vm::startNewThread) {
-                        Icon(Icons.Outlined.Add, contentDescription = "New chat")
+                        Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.assistant_new_chat))
                     }
                 }
             )
@@ -157,9 +159,9 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Text("Ask me anything", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.assistant_empty_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "I can help with your imported items, tasks, reminders, and general questions.",
+                                stringResource(R.string.assistant_empty_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -176,11 +178,12 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                         message = message,
                         onOpenReference = { nav.navigate("detail/${it.itemId}") },
                         onConfirmAction = { vm.confirmAssistantAction(message.id, it.id) },
-                        onDismissAction = { vm.dismissAssistantAction(message.id, it.id) }
+                        onDismissAction = { vm.dismissAssistantAction(message.id, it.id) },
+                        onUndoAction = { vm.undoBulkAction(message.id, it.id) }
                     )
                 }
                 if (state.running) {
-                    item { PendingBubble(state.runningLabel.ifBlank { "Thinking..." }) }
+                    item { PendingBubble(state.runningLabel.ifBlank { stringResource(R.string.assistant_thinking) }) }
                 }
             }
 
@@ -228,7 +231,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SimpleInput(
-                        label = "Message",
+                        label = stringResource(R.string.assistant_message_label),
                         value = state.input,
                         onValue = vm::updateInput,
                         modifier = Modifier.weight(1f),
@@ -241,7 +244,7 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
+                            contentDescription = stringResource(R.string.assistant_send),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -258,9 +261,9 @@ fun AssistantScreen(nav: NavHostController, vm: AssistantViewModel = hiltViewMod
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Chat history", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.assistant_chat_history), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (state.threads.isEmpty()) {
-                    Text("No saved chats yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.assistant_no_saved_chats), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     state.threads.forEach { thread ->
                         ThreadRow(
@@ -284,7 +287,8 @@ private fun MessageBubble(
     message: AssistantMessage,
     onOpenReference: (AssistantReferenceUi) -> Unit,
     onConfirmAction: (AssistantActionUi) -> Unit,
-    onDismissAction: (AssistantActionUi) -> Unit
+    onDismissAction: (AssistantActionUi) -> Unit,
+    onUndoAction: (AssistantActionUi) -> Unit
 ) {
     val isUser = message.role == "user"
     val bubbleShape = if (isUser) {
@@ -328,7 +332,8 @@ private fun MessageBubble(
                                 AssistantActionCard(
                                     action = action,
                                     onConfirm = { onConfirmAction(action) },
-                                    onDismiss = { onDismissAction(action) }
+                                    onDismiss = { onDismissAction(action) },
+                                    onUndo = { onUndoAction(action) }
                                 )
                             }
                         }
@@ -468,8 +473,10 @@ private fun DateDivider(timestamp: Long) {
 private fun AssistantActionCard(
     action: AssistantActionUi,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onUndo: () -> Unit
 ) {
+    val isBulk = action.type == "bulk_preview"
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
         shape = RoundedCornerShape(12.dp)
@@ -484,12 +491,19 @@ private fun AssistantActionCard(
                         .size(6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (action.type == "create_reminder") MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.primary
+                            when {
+                                isBulk -> MaterialTheme.colorScheme.secondary
+                                action.type == "create_reminder" -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                         )
                 )
                 Text(
-                    if (action.type == "create_reminder") "Proposed reminder" else "Proposed task",
+                    when {
+                        isBulk -> stringResource(R.string.bulk_preview_header)
+                        action.type == "create_reminder" -> stringResource(R.string.assistant_proposed_reminder)
+                        else -> stringResource(R.string.assistant_proposed_task)
+                    },
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelLarge
                 )
@@ -499,9 +513,9 @@ private fun AssistantActionCard(
                 Text(action.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (action.scheduledForLabel.isNotBlank()) {
-                Text("When: ${action.scheduledForLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.assistant_when_label, action.scheduledForLabel), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
-            if (action.fallbackNote.isNotBlank()) {
+            if (!isBulk && action.fallbackNote.isNotBlank()) {
                 Text(action.fallbackNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (action.feedback.isNotBlank()) {
@@ -516,8 +530,11 @@ private fun AssistantActionCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val canConfirm = when (action.status) {
-                    AssistantActionStatus.PROPOSED -> action.type != "create_reminder" || action.scheduledForMillis != null
-                    AssistantActionStatus.FAILED -> action.type != "create_reminder" || action.scheduledForMillis != null
+                    AssistantActionStatus.PROPOSED ->
+                        isBulk || action.type != "create_reminder" || action.scheduledForMillis != null
+                    // Defect 10 (round-4b): FAILED cards should NOT show an enabled confirm button.
+                    // The user must dismiss and retry from the chat, not re-apply a failed action.
+                    AssistantActionStatus.FAILED -> false
                     else -> false
                 }
                 Button(
@@ -526,22 +543,33 @@ private fun AssistantActionCard(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        when (action.status) {
-                            AssistantActionStatus.APPLYING -> "Adding..."
-                            AssistantActionStatus.CONFIRMED -> "Added"
+                        when {
+                            isBulk -> when (action.status) {
+                                AssistantActionStatus.APPLYING -> stringResource(R.string.bulk_applying)
+                                AssistantActionStatus.CONFIRMED -> stringResource(R.string.bulk_applied)
+                                else -> action.confirmationLabel
+                            }
+                            action.status == AssistantActionStatus.APPLYING -> stringResource(R.string.assistant_adding)
+                            action.status == AssistantActionStatus.CONFIRMED -> stringResource(R.string.assistant_added)
                             else -> action.confirmationLabel
                         },
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
-                TextButton(
-                    onClick = onDismiss,
-                    enabled = action.status == AssistantActionStatus.PROPOSED || action.status == AssistantActionStatus.FAILED
-                ) {
-                    Text(
-                        if (action.status == AssistantActionStatus.FAILED) "Dismiss" else "Not now",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                if (isBulk && action.status == AssistantActionStatus.CONFIRMED && action.fallbackNote.isNotBlank()) {
+                    TextButton(onClick = onUndo) {
+                        Text(stringResource(R.string.bulk_undo), style = MaterialTheme.typography.labelMedium)
+                    }
+                } else {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = action.status == AssistantActionStatus.PROPOSED || action.status == AssistantActionStatus.FAILED
+                    ) {
+                        Text(
+                            if (action.status == AssistantActionStatus.FAILED) stringResource(R.string.assistant_dismiss) else stringResource(R.string.assistant_not_now),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
         }

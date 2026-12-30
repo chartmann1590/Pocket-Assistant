@@ -68,11 +68,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import coil.compose.AsyncImage
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.domain.model.AiExtractionResult
 import com.charles.pocketassistant.ui.ItemDetailViewModel
 import com.charles.pocketassistant.ui.components.SimpleInput
@@ -94,6 +96,9 @@ fun ItemDetailScreen(
     val deleted by vm.deleted.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val permissionDeniedMessage = stringResource(R.string.item_calendar_permission_denied)
+    val followUpLabel = stringResource(R.string.item_follow_up)
+    val pocketReminderLabel = stringResource(R.string.item_pocket_assistant_reminder)
     var pendingCalendarAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -108,7 +113,7 @@ fun ItemDetailScreen(
         if (granted) {
             pendingCalendarAction?.invoke()
         } else {
-            scope.launch { snackbarHostState.showSnackbar("Calendar permission denied") }
+            scope.launch { snackbarHostState.showSnackbar(permissionDeniedMessage) }
         }
         pendingCalendarAction = null
     }
@@ -149,7 +154,7 @@ fun ItemDetailScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Item Detail", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.item_detail_title), fontWeight = FontWeight.Bold)
                         item?.classification?.let { cls ->
                             Text(
                                 cls.replaceFirstChar { it.uppercase() },
@@ -167,14 +172,14 @@ fun ItemDetailScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.item_back))
                     }
                 },
                 actions = {
                     IconButton(onClick = { showDeleteConfirm = true }) {
                         Icon(
                             Icons.Outlined.Delete,
-                            contentDescription = "Delete item",
+                            contentDescription = stringResource(R.string.item_delete_item),
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
@@ -196,7 +201,7 @@ fun ItemDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.item_loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 return@Column
             }
@@ -230,7 +235,7 @@ fun ItemDetailScreen(
                     ) {
                         Icon(Icons.Outlined.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
-                            Text("Imported file", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.item_imported_file), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 itemValue.localUri.orEmpty().substringAfterLast('/'),
                                 style = MaterialTheme.typography.bodySmall,
@@ -244,12 +249,12 @@ fun ItemDetailScreen(
             // AI Summary
             SectionCard(
                 icon = Icons.Outlined.Psychology,
-                title = "AI Summary",
+                title = stringResource(R.string.item_ai_summary),
                 iconTint = MaterialTheme.colorScheme.primary
             ) {
                 if (editMode) {
                     SimpleInput(
-                        label = "Summary",
+                        label = stringResource(R.string.item_summary_label),
                         value = editedSummary,
                         onValue = { editedSummary = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -257,7 +262,7 @@ fun ItemDetailScreen(
                     )
                 } else {
                     Text(
-                        resultValue?.summary ?: latestResult?.summary.orEmpty().ifBlank { "No AI result yet. Run analysis to generate a summary." },
+                        resultValue?.summary ?: latestResult?.summary.orEmpty().ifBlank { stringResource(R.string.item_no_ai_result_yet) },
                         style = MaterialTheme.typography.bodyLarge
                     )
                 }
@@ -283,7 +288,7 @@ fun ItemDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Outlined.DocumentScanner, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                            Text("Raw OCR text", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.item_raw_ocr_text), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         }
                         Icon(
                             if (showRawText) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -303,27 +308,27 @@ fun ItemDetailScreen(
             if (resultValue?.entities != null) {
                 SectionCard(
                     icon = Icons.Outlined.People,
-                    title = "Extracted Entities",
+                    title = stringResource(R.string.item_extracted_entities),
                     iconTint = MaterialTheme.colorScheme.secondary
                 ) {
-                    EntityRow(Icons.Outlined.People, "People", resultValue.entities.people)
-                    EntityRow(Icons.Outlined.Business, "Organizations", resultValue.entities.organizations)
-                    EntityRow(Icons.Outlined.Payments, "Amounts", resultValue.entities.amounts)
-                    EntityRow(Icons.Outlined.CalendarMonth, "Dates", resultValue.entities.dates)
-                    EntityRow(Icons.Outlined.AccessTime, "Times", resultValue.entities.times)
-                    EntityRow(Icons.Outlined.LocationOn, "Locations", resultValue.entities.locations)
+                    EntityRow(Icons.Outlined.People, stringResource(R.string.item_entities_people), resultValue.entities.people)
+                    EntityRow(Icons.Outlined.Business, stringResource(R.string.item_entities_organizations), resultValue.entities.organizations)
+                    EntityRow(Icons.Outlined.Payments, stringResource(R.string.item_entities_amounts), resultValue.entities.amounts)
+                    EntityRow(Icons.Outlined.CalendarMonth, stringResource(R.string.item_entities_dates), resultValue.entities.dates)
+                    EntityRow(Icons.Outlined.AccessTime, stringResource(R.string.item_entities_times), resultValue.entities.times)
+                    EntityRow(Icons.Outlined.LocationOn, stringResource(R.string.item_entities_locations), resultValue.entities.locations)
                 }
             }
 
             // Extracted tasks
             SectionCard(
                 icon = Icons.Outlined.Add,
-                title = "Extracted Tasks",
+                title = stringResource(R.string.item_extracted_tasks),
                 iconTint = ext.success
             ) {
                 if (resultValue?.tasks.isNullOrEmpty()) {
                     Text(
-                        "No task suggestions found.",
+                        stringResource(R.string.item_no_task_suggestions),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -343,7 +348,7 @@ fun ItemDetailScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        task.title.ifBlank { "Untitled task" },
+                                        task.title.ifBlank { stringResource(R.string.item_untitled_task) },
                                         fontWeight = FontWeight.Medium,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
@@ -351,16 +356,16 @@ fun ItemDetailScreen(
                                         Text(task.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (task.dueDate.isNotBlank()) {
-                                        Text("Due: ${task.dueDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(stringResource(R.string.item_due_label, task.dueDate), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                                 FilledTonalButton(
-                                    onClick = { vm.addTaskFromExtraction(itemId, task.title.ifBlank { latestResult?.summary ?: "Follow up" }, task.details) },
+                                    onClick = { vm.addTaskFromExtraction(itemId, task.title.ifBlank { latestResult?.summary ?: followUpLabel }, task.details) },
                                     contentPadding = ButtonDefaults.ContentPadding
                                 ) {
                                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Add", style = MaterialTheme.typography.labelMedium)
+                                    Text(stringResource(R.string.item_add), style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -375,7 +380,7 @@ fun ItemDetailScreen(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Suggested next steps", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.item_suggested_next_steps), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     SuggestedActionText(result = resultValue)
                 }
             }
@@ -391,7 +396,7 @@ fun ItemDetailScreen(
                             val defaultTitle = resultValue?.tasks?.firstOrNull()?.title
                                 ?: resultValue?.appointmentInfo?.title
                                 ?: latestResult?.summary
-                                ?: "Follow up"
+                                ?: followUpLabel
                             vm.addTaskFromExtraction(itemId, defaultTitle, latestResult?.summary)
                         },
                         modifier = Modifier.weight(1f),
@@ -399,14 +404,14 @@ fun ItemDetailScreen(
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add Task")
+                        Text(stringResource(R.string.item_add_task))
                     }
                     Button(
                         onClick = {
                             val title = resultValue?.appointmentInfo?.title
                                 ?: resultValue?.billInfo?.vendor
                                 ?: latestResult?.summary
-                                ?: "Pocket Assistant reminder"
+                                ?: pocketReminderLabel
                             vm.createReminder(itemId, title, System.currentTimeMillis() + 60L * 60L * 1000L)
                         },
                         modifier = Modifier.weight(1f),
@@ -414,7 +419,7 @@ fun ItemDetailScreen(
                     ) {
                         Icon(Icons.Outlined.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Reminder")
+                        Text(stringResource(R.string.item_reminder))
                     }
                 }
                 // Add to Calendar — shows for bills and appointments
@@ -438,8 +443,8 @@ fun ItemDetailScreen(
                         Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (resultValue.classification == "bill") "Add Due Date to Calendar"
-                            else "Add to Calendar"
+                            if (resultValue.classification == "bill") stringResource(R.string.item_add_due_date_to_calendar)
+                            else stringResource(R.string.item_add_to_calendar)
                         )
                     }
                 }
@@ -463,7 +468,7 @@ fun ItemDetailScreen(
                             Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text(if (rerunning) "Running..." else "Re-run Local")
+                        Text(if (rerunning) stringResource(R.string.item_running) else stringResource(R.string.item_rerun_local))
                     }
                     OutlinedButton(
                         onClick = { vm.sendToOllama(itemId, itemValue.rawText, itemValue.type) },
@@ -480,12 +485,12 @@ fun ItemDetailScreen(
                             Icon(Icons.Outlined.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("Ollama")
+                        Text(stringResource(R.string.item_ollama))
                     }
                 }
                 if (editMode) {
                     SimpleInput(
-                        label = "Edited extraction JSON",
+                        label = stringResource(R.string.item_edited_extraction_json),
                         value = editedJson,
                         onValue = { editedJson = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -502,12 +507,12 @@ fun ItemDetailScreen(
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
-                        ) { Text("Save edits") }
+                        ) { Text(stringResource(R.string.item_save_edits)) }
                         OutlinedButton(
                             onClick = { editMode = false },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp)
-                        ) { Text("Cancel") }
+                        ) { Text(stringResource(R.string.item_cancel)) }
                     }
                 } else {
                     OutlinedButton(
@@ -517,7 +522,7 @@ fun ItemDetailScreen(
                     ) {
                         Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Edit Results")
+                        Text(stringResource(R.string.item_edit_results))
                     }
                 }
             }
@@ -528,8 +533,8 @@ fun ItemDetailScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete item?") },
-            text = { Text("This will permanently delete this item and all its associated tasks, reminders, and AI results.") },
+            title = { Text(stringResource(R.string.item_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.item_delete_confirm_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -537,10 +542,10 @@ fun ItemDetailScreen(
                         vm.deleteItem(itemId)
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text("Delete") }
+                ) { Text(stringResource(R.string.item_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.item_cancel)) }
             }
         )
     }
@@ -600,10 +605,10 @@ private fun EntityRow(icon: ImageVector, label: String, values: List<String>) {
 private fun SuggestedActionText(result: AiExtractionResult?) {
     Text(
         when (result?.classification) {
-            "bill" -> "Create a reminder before the due date and add a follow-up task if payment is still pending."
-            "appointment" -> "Create a reminder and confirm the location and time."
-            "message" -> "Turn the follow-up into a task so it does not get lost."
-            else -> "Review the extracted tasks and save any follow-up actions you want to keep."
+            "bill" -> stringResource(R.string.item_suggested_bill)
+            "appointment" -> stringResource(R.string.item_suggested_appointment)
+            "message" -> stringResource(R.string.item_suggested_message)
+            else -> stringResource(R.string.item_suggested_default)
         },
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurface

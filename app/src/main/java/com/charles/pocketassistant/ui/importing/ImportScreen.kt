@@ -42,8 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.ui.components.SimpleInput
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,7 +60,7 @@ fun ImportScreen(
 ) {
     var pastedText by rememberSaveable { mutableStateOf("") }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Import", fontWeight = FontWeight.Bold) }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.import_title), fontWeight = FontWeight.Bold) }) }) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -68,18 +70,18 @@ fun ImportScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Text(
-                "Choose a source to analyze",
+                stringResource(R.string.import_choose_source),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "Import content to extract summaries, tasks, and reminders.",
+                stringResource(R.string.import_subtitle),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
-                "Capture or pick",
+                stringResource(R.string.import_capture_or_pick),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -88,22 +90,22 @@ fun ImportScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SourceCard(
-                    title = "Camera",
-                    subtitle = "Take a photo",
+                    title = stringResource(R.string.import_source_camera_title),
+                    subtitle = stringResource(R.string.import_source_camera_subtitle),
                     icon = Icons.Outlined.CameraAlt,
                     modifier = Modifier.weight(1f),
                     onClick = onCamera
                 )
                 SourceCard(
-                    title = "Gallery",
-                    subtitle = "Pick image",
+                    title = stringResource(R.string.import_source_gallery_title),
+                    subtitle = stringResource(R.string.import_source_gallery_subtitle),
                     icon = Icons.Outlined.PhotoLibrary,
                     modifier = Modifier.weight(1f),
                     onClick = onGallery
                 )
                 SourceCard(
-                    title = "File",
-                    subtitle = "PDF / doc",
+                    title = stringResource(R.string.import_source_file_title),
+                    subtitle = stringResource(R.string.import_source_file_subtitle),
                     icon = Icons.Outlined.Description,
                     modifier = Modifier.weight(1f),
                     onClick = onFile
@@ -114,15 +116,15 @@ fun ImportScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SourceCard(
-                    title = "Scan",
-                    subtitle = "Document",
+                    title = stringResource(R.string.import_source_scan_title),
+                    subtitle = stringResource(R.string.import_source_scan_subtitle),
                     icon = Icons.Outlined.DocumentScanner,
                     modifier = Modifier.weight(1f),
                     onClick = onScan
                 )
                 SourceCard(
-                    title = "Handwrite",
-                    subtitle = "Draw text",
+                    title = stringResource(R.string.import_source_handwrite_title),
+                    subtitle = stringResource(R.string.import_source_handwrite_subtitle),
                     icon = Icons.Outlined.Draw,
                     modifier = Modifier.weight(1f),
                     onClick = onHandwrite
@@ -133,7 +135,7 @@ fun ImportScreen(
             Spacer(Modifier.height(4.dp))
 
             Text(
-                "Or paste text",
+                stringResource(R.string.import_or_paste_text),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -148,7 +150,7 @@ fun ImportScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     SimpleInput(
-                        label = "Paste bill text, notes, or messages",
+                        label = stringResource(R.string.import_paste_label),
                         value = pastedText,
                         onValue = { pastedText = it },
                         modifier = Modifier.fillMaxWidth(),
@@ -162,7 +164,7 @@ fun ImportScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
-                        Text("Process text")
+                        Text(stringResource(R.string.import_process_text))
                     }
                 }
             }
@@ -183,7 +185,7 @@ fun ImportScreen(
                     tint = MaterialTheme.colorScheme.tertiary
                 )
                 Text(
-                    "Processing happens locally unless your AI mode routes to Ollama.",
+                    stringResource(R.string.import_local_processing_notice),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

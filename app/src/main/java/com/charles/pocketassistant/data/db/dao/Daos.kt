@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.charles.pocketassistant.data.db.entity.AiResultEntity
 import com.charles.pocketassistant.data.db.entity.ChatMessageEntity
 import com.charles.pocketassistant.data.db.entity.ChatThreadEntity
@@ -62,8 +63,13 @@ interface TaskDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity)
 
-    @Query("SELECT * FROM tasks WHERE isDone = 0 AND (dueAt IS NULL OR dueAt >= :start AND dueAt < :end) ORDER BY dueAt ASC, createdAt DESC")
-    fun observeToday(start: Long, end: Long): Flow<List<TaskEntity>>
+    // Round-3c defect F: Today includes OVERDUE open tasks (dueAt < start),
+    // not just tasks due inside [start, end). Old query: dueAt >= start AND
+    // dueAt < end, so a task due yesterday was in NO tab — upcoming starts at
+    // the next day boundary. Overdue work is the most visible kind; hide it
+    // nowhere. Undated tasks (dueAt IS NULL) stay in Today as before.
+    @Query("SELECT * FROM tasks WHERE isDone = 0 AND (dueAt IS NULL OR dueAt < :end) ORDER BY COALESCE(dueAt, createdAt) ASC")
+    fun observeToday(end: Long): Flow<List<TaskEntity>>
 
     @Query("SELECT * FROM tasks WHERE isDone = 0 AND dueAt >= :from ORDER BY dueAt ASC, createdAt DESC")
     fun observeUpcoming(from: Long): Flow<List<TaskEntity>>
@@ -77,11 +83,119 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE isDone = 0 ORDER BY COALESCE(dueAt, createdAt) ASC LIMIT :limit")
     suspend fun getOpen(limit: Int): List<TaskEntity>
 
-    @Query("UPDATE tasks SET isDone = :isDone WHERE id = :taskId")
-    suspend fun setDone(taskId: String, isDone: Boolean)
+    @Query("SELECT * FROM tasks ORDER BY createdAt ASC")
+    suspend fun getAll(): List<TaskEntity>
+
+    /** Round-20: reactive stream of ALL tasks (open + done) for the Calendar. */
+    @Query("SELECT * FROM tasks")
+    fun observeAll(): Flow<List<TaskEntity>>
+
+    /** Round-17: distinct non-empty list names (for the Tasks-screen list filter chips). */
+    @Query("SELECT DISTINCT listName FROM tasks WHERE listName IS NOT NULL AND listName != '' ORDER BY listName ASC")
+    fun observeListNames(): Flow<List<String>>
+
+    @Query("UPDATE tasks SET isDone = :isDone, updatedAt = :updatedAt, completedAt = :completedAt WHERE id = :taskId")
+    suspend fun setDone(taskId: String, isDone: Boolean, updatedAt: Long, completedAt: Long?)
+
+    @Query("UPDATE tasks SET dueAt = :dueAt, dueAtLocal = :dueAtLocal, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateRecurringDueAt(taskId: String, dueAt: Long?, dueAtLocal: String?, updatedAt: Long)
+
+    @Query("UPDATE tasks SET recurrence = :recurrence, timeZone = :timeZone, dueAt = :dueAt, dueAtLocal = :dueAtLocal, feb29Policy = :feb29Policy, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateRecurrence(taskId: String, recurrence: String, timeZone: String?, dueAt: Long?, dueAtLocal: String?, feb29Policy: String, updatedAt: Long)
+
+    /** Round-2e defect 2: persist the anchor when it was null so older rows heal. */
+    @Query("UPDATE tasks SET recurrenceAnchor = :anchor, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateRecurrenceAnchor(taskId: String, anchor: String, updatedAt: Long)
+
+    @Query("SELECT * FROM tasks WHERE id = :taskId LIMIT 1")
+    suspend fun getById(taskId: String): TaskEntity?
+
+    /** Round-3 alarms: all open tasks with a due time, ordered by due date. */
+    @Query("SELECT * FROM tasks WHERE isDone = 0 AND dueAt IS NOT NULL ORDER BY dueAt ASC")
+    suspend fun getAllOpenWithDue(): List<TaskEntity>
+
+    /** Round-3 snooze: suppress an alarm until [snoozedUntilMillis] (null clears it). */
+    @Query("UPDATE tasks SET snoozedUntilMillis = :snoozedUntilMillis WHERE id = :taskId")
+    suspend fun setSnoozedUntil(taskId: String, snoozedUntilMillis: Long?)
 
     @Query("DELETE FROM tasks WHERE itemId = :itemId")
     suspend fun deleteByItemId(itemId: String)
+
+    /**
+     * Round-4 bulk engine: delete one task by id (used by bulk delete; undo
+     * restores the row via [upsert] from the snapshot).
+     */
+    @Query("DELETE FROM tasks WHERE id = :taskId")
+    suspend fun deleteById(taskId: String)
+
+    /**
+     * Round-4 bulk engine: update title/details of one task without touching
+     * recurrence/anchor/due fields (bulk edit). dueAtLocal changes go through
+     * [updateRecurringDueAt] so the applier keeps one write path per field.
+     */
+    @Query("UPDATE tasks SET title = :title, details = :details, updatedAt = :updatedAt WHERE id = :taskId")
+    suspend fun updateTitleDetails(taskId: String, title: String, details: String?, updatedAt: Long)
+
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAll()
+
+    /**
+     * Round-2c defect 5: import commit wrapped in a real Room transaction so a
+     * partial failure (process death, disk error) cannot leave a half-written
+     * import behind. The whole list is inserted (REPLACE) atomically.
+     */
+    @Transaction
+    suspend fun insertAll(tasks: List<TaskEntity>) {
+        for (task in tasks) {
+            upsert(task)
+        }
+    }
+
+    /**
+     * Round-4b defect 4: one transaction for a whole bulk apply, so a mid-plan
+     * failure cannot leave half the plan written. Every mutation inside
+     * [com.charles.pocketassistant.ai.tasks.BulkTaskApplier.apply] is executed
+     * through this call.
+     */
+    @Transaction
+    suspend fun applyBulkOperations(ops: List<TaskEntity>, deleteIds: List<String> = emptyList()): List<String> {
+        val ids = mutableListOf<String>()
+        for (op in ops) {
+            if (op.id.isNotEmpty()) {
+                upsert(op)
+                ids += op.id
+            }
+        }
+        // Round-4c defect: bulk delete must actually delete rows inside the
+        // same transaction (the applier used to emit a sentinel upsert that
+        // never removed the row).
+        for (id in deleteIds) {
+            deleteById(id)
+            ids += id
+        }
+        return ids
+    }
+
+    /**
+     * Round-4b defect 4: delete many tasks in one transaction (bulk delete), so
+     * a partial failure cannot leave half the deletes applied.
+     */
+    @Transaction
+    suspend fun deleteByIds(ids: List<String>) {
+        for (id in ids) {
+            deleteById(id)
+        }
+    }
+
+    /**
+     * Round-4b defect 4: complete many tasks in one transaction.
+     */
+    @Transaction
+    suspend fun setDoneForMany(ids: List<String>, done: Boolean, updatedAt: Long) {
+        for (id in ids) {
+            setDone(id, done, updatedAt, updatedAt)
+        }
+    }
 }
 
 @Dao

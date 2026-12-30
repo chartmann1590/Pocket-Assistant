@@ -19,6 +19,7 @@ import com.charles.pocketassistant.ai.local.LocalModelManager
 import com.charles.pocketassistant.ai.local.LocalModelProfile
 import com.charles.pocketassistant.ai.local.ModelConfig
 import com.charles.pocketassistant.data.datastore.SettingsStore
+import com.charles.pocketassistant.R
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
@@ -51,44 +52,45 @@ class ModelDownloadWorker @AssistedInject constructor(
         val settings = settingsStore.settings.first()
         val profile = ModelConfig.profileFor(settings.selectedLocalModelId)
         if (!localModelManager.hasEnoughStorage(profile)) {
-            return failureResult("Not enough free space to download ${profile.displayName}.")
+            return failureResult(applicationContext.getString(R.string.download_not_enough_space, profile.displayName))
         }
         val output = localModelManager.modelFile()
         val temp = File(output.absolutePath + ".part")
         return try {
             setForeground(createForegroundInfo(0))
-            val preparingMessage = "Preparing ${profile.displayName} download..."
+            val preparingMessage = applicationContext.getString(R.string.download_preparing, profile.displayName)
             localModelManager.markDownloadState(inProgress = true, message = preparingMessage)
             setProgress(workDataOf(KEY_PROGRESS to 0, KEY_MESSAGE to preparingMessage))
             temp.parentFile?.mkdirs()
-            val connectMessage = "Connecting to Hugging Face for ${profile.displayName}..."
+            val connectMessage = applicationContext.getString(R.string.download_connecting, profile.displayName)
             localModelManager.setDownloadMessage(connectMessage)
             setProgress(workDataOf(KEY_PROGRESS to 0, KEY_MESSAGE to connectMessage))
             val token = settings.modelDownloadAuthToken.trim()
-            val startTransferMessage = "Starting ${profile.displayName} transfer..."
+            val startTransferMessage = applicationContext.getString(R.string.download_starting_transfer, profile.displayName)
             localModelManager.setDownloadMessage(startTransferMessage)
             setProgress(workDataOf(KEY_PROGRESS to 0, KEY_MESSAGE to startTransferMessage))
             downloadRemoteModel(temp, profile, token)
             if (!localModelManager.validateModelFile(temp)) {
                 temp.delete()
-                return failureResult("Installed model file is invalid.")
+                return failureResult(applicationContext.getString(R.string.download_invalid_file))
             }
-            localModelManager.setDownloadMessage("Finalizing ${profile.displayName}...")
-            setProgress(workDataOf(KEY_PROGRESS to 99, KEY_MESSAGE to "Finalizing ${profile.displayName}..."))
+            val finalizingMessage = applicationContext.getString(R.string.download_finalizing, profile.displayName)
+            localModelManager.setDownloadMessage(finalizingMessage)
+            setProgress(workDataOf(KEY_PROGRESS to 99, KEY_MESSAGE to finalizingMessage))
             if (output.exists()) output.delete()
             if (!temp.renameTo(output)) {
                 temp.copyTo(output, overwrite = true)
                 temp.delete()
             }
             localModelManager.markInstalled(output.absolutePath)
-            val message = "${profile.displayName} downloaded successfully."
+            val message = applicationContext.getString(R.string.download_success, profile.displayName)
             setProgress(workDataOf(KEY_PROGRESS to 100, KEY_MESSAGE to message))
             Result.success(workDataOf(KEY_PROGRESS to 100, KEY_MESSAGE to message))
         } catch (e: Exception) {
-            val errorMessage = normalizeErrorMessage(e.message ?: "Model download failed.")
+            val errorMessage = normalizeErrorMessage(e.message ?: applicationContext.getString(R.string.download_failed_generic))
             Log.e(tag, "Model download failed on attempt ${runAttemptCount + 1}", e)
             if (shouldRetry(errorMessage)) {
-                localModelManager.setDownloadMessage("Retrying download after error: $errorMessage")
+                localModelManager.setDownloadMessage(applicationContext.getString(R.string.download_retrying_after_error, errorMessage))
                 Result.retry()
             } else {
                 failureResult(errorMessage)
@@ -104,11 +106,11 @@ class ModelDownloadWorker @AssistedInject constructor(
         token: String
     ) {
         if (profile.requiresAuthToken && token.isBlank()) {
-            throw IOException("Hugging Face token required before downloading ${profile.displayName}.")
+            throw IOException(applicationContext.getString(R.string.download_token_required, profile.displayName))
         }
         val existingBytes = temp.takeIf { it.exists() }?.length() ?: 0L
         if (existingBytes > 0L) {
-            val resumeMessage = "Resuming ${profile.displayName} download... ${existingBytes / (1024L * 1024L)} MB already saved"
+            val resumeMessage = applicationContext.getString(R.string.download_resuming, profile.displayName, existingBytes / (1024L * 1024L))
             localModelManager.setDownloadMessage(resumeMessage)
             setProgress(workDataOf(KEY_PROGRESS to 0, KEY_MESSAGE to resumeMessage))
         }
@@ -134,7 +136,7 @@ class ModelDownloadWorker @AssistedInject constructor(
                     .replace(Regex("\\s+"), " ")
                     .take(180)
                 val message = buildString {
-                    append("Download failed with HTTP ${response.code}.")
+                    append(applicationContext.getString(R.string.download_failed_http, response.code))
                     if (details.isNotBlank()) {
                         append(" ")
                         append(details)
@@ -142,7 +144,7 @@ class ModelDownloadWorker @AssistedInject constructor(
                 }
                 throw IOException(message)
             }
-            val body = response.body ?: throw IOException("Empty model download response.")
+            val body = response.body ?: throw IOException(applicationContext.getString(R.string.download_empty_response))
             val appending = existingBytes > 0L && response.code == HttpURLConnection.HTTP_PARTIAL
             if (existingBytes > 0L && !appending && response.code == HttpURLConnection.HTTP_OK) {
                 temp.delete()
@@ -178,7 +180,7 @@ class ModelDownloadWorker @AssistedInject constructor(
     } catch (e: IOException) {
         if (isNetworkBindingPermissionError(e)) {
             Log.w(tag, "Network binding failed for ${profile.displayName}; retrying on default route.", e)
-            val message = "VPN-controlled network detected. Retrying ${profile.displayName} on the default route..."
+            val message = applicationContext.getString(R.string.download_vpn_retry, profile.displayName)
             localModelManager.setDownloadMessage(message)
             setProgress(workDataOf(KEY_PROGRESS to 0, KEY_MESSAGE to message))
             downloadClient.newCall(request).execute()
@@ -251,9 +253,9 @@ class ModelDownloadWorker @AssistedInject constructor(
         lastReportedProgress = progress
         lastProgressUpdateAt = now
         val message = if (totalMb > 0) {
-            "Downloading ${profile.displayName}... ${downloadedMb} MB / ${totalMb} MB"
+            applicationContext.getString(R.string.download_progress_mb_total, profile.displayName, downloadedMb, totalMb)
         } else {
-            "Downloading ${profile.displayName}... ${downloadedMb} MB"
+            applicationContext.getString(R.string.download_progress_mb, profile.displayName, downloadedMb)
         }
         setProgress(workDataOf(KEY_PROGRESS to progress, KEY_MESSAGE to message))
         setForeground(createForegroundInfo(progress))
@@ -285,21 +287,21 @@ class ModelDownloadWorker @AssistedInject constructor(
     private fun normalizeErrorMessage(message: String): String {
         return when {
             message.contains("EPERM", ignoreCase = true) ->
-                "An active VPN on this phone is blocking direct model downloads. Pause the VPN and retry the download."
+                applicationContext.getString(R.string.download_error_vpn_blocked)
             message.contains("ForegroundServiceStartNotAllowedException", ignoreCase = true) ||
                 message.contains("mAllowStartForeground false", ignoreCase = true) ->
-                "Android blocked the background download start. Open Pocket Assistant and retry from Settings with the app left on screen."
+                applicationContext.getString(R.string.download_error_background_blocked)
             message.equals("timeout", ignoreCase = true) ||
                 message.contains("timed out", ignoreCase = true) ->
-                "The model download timed out. Check the connection and try again, preferably on stable Wi-Fi."
+                applicationContext.getString(R.string.download_error_timeout)
             message.contains("HTTP ${HttpURLConnection.HTTP_UNAUTHORIZED}") ->
-                "Hugging Face rejected the token. Use a valid user access token."
+                applicationContext.getString(R.string.download_error_token_rejected)
             message.contains("public gated repositories", ignoreCase = true) ->
-                "Token lacks gated-model access. Use a Hugging Face Read token, or for a fine-grained token enable 'Read access to contents of all public gated repos you can access'."
+                applicationContext.getString(R.string.download_error_gated_access)
             message.contains("HTTP ${HttpURLConnection.HTTP_FORBIDDEN}") ->
-                "Access to the selected model was denied. Make sure the account has access and the token can read that repository."
+                applicationContext.getString(R.string.download_error_access_denied)
             message.contains("probe failed", ignoreCase = true) ->
-                message.replace("Download probe failed", "Could not start the model download")
+                message.replace("Download probe failed", applicationContext.getString(R.string.download_probe_failed_message))
             else -> message
         }
     }
@@ -309,11 +311,11 @@ class ModelDownloadWorker @AssistedInject constructor(
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(channelId, "Model Download", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(channelId, applicationContext.getString(R.string.model_download_channel_name), NotificationManager.IMPORTANCE_LOW)
             )
         }
         val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setContentTitle("Downloading local AI model")
+            .setContentTitle(applicationContext.getString(R.string.model_download_notification_title))
             .setContentText("$progress%")
             .setOngoing(true)
             .setOnlyAlertOnce(true)

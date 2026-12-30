@@ -7,9 +7,26 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Round-3b defect 5: USE_EXACT_ALARM removed; exact alarms are granted
+         by the user via Settings (ACTION_REQUEST_SCHEDULE_EXACT_ALARM) and the
+         app falls back to inexact alarms when denied. -->
+    <!-- Round-3 alarms: vibrate on the alarm stream, ring over the lock screen. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Round-3 alarms: reschedule after reboot / clock / timezone changes. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Round-3 alarms: full-screen intent on Android 14+ is restricted; the
+         app checks canUseFullScreenIntent() and falls back to heads-up. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Round-14: alarm overlay when notifications are denied (Route B).
+         User-grantable via Settings.ACTION_MANAGE_OVERLAY_PERMISSION. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- Round 25 diagnostics: count Google accounts to detect multi-account billing mismatch. -->
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
 
     <!-- AICore (Gemini Nano) requires minSdk 31 but we gracefully degrade on older devices -->
     <uses-sdk tools:overrideLibrary="com.google.ai.edge.aicore" />
@@ -20,6 +37,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="true"
         android:supportsRtl="true"
@@ -78,5 +96,42 @@
         </activity>
 
         <receiver android:name=".util.ReminderReceiver" android:exported="false" />
+
+        <!-- Round-3b defect 4: lock-screen alarm screen (full-screen intent
+             target). Not exported; launched only from within the app. -->
+        <activity
+            android:name=".alarm.AlarmActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
+        <!-- Round-3 alarms: exact-alarm broadcast, ring service, dismiss/snooze
+             actions, and reschedule on boot / clock / timezone changes. -->
+        <service
+            android:name=".alarm.AlarmRingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name=".alarm.AlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".alarm.AlarmActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".alarm.AlarmBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- Round-3b defect 9: LOCKED_BOOT_COMPLETED removed; it is
+                     not granted to non-system apps and only produced noise. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

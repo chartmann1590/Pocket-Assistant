@@ -53,7 +53,9 @@ class TaskRepository @Inject constructor(
     private val taskDao: TaskDao,
     private val reminderDao: ReminderDao
 ) {
-    fun observeToday(start: Long, end: Long) = taskDao.observeToday(start, end)
+    // Round-3c defect F: Today query now takes only the end boundary —
+    // overdue tasks (dueAt < start) are included, so `start` is unused.
+    fun observeToday(end: Long) = taskDao.observeToday(end)
     fun observeUpcoming(from: Long) = taskDao.observeUpcoming(from)
     fun observeOpen() = taskDao.observeOpen()
     fun observeDone() = taskDao.observeDone()
@@ -61,7 +63,82 @@ class TaskRepository @Inject constructor(
     suspend fun getUpcomingReminders(from: Long = System.currentTimeMillis(), limit: Int = 10) =
         reminderDao.getUpcoming(from, limit)
     suspend fun addTask(task: TaskEntity) = taskDao.upsert(task)
-    suspend fun setDone(taskId: String, isDone: Boolean) = taskDao.setDone(taskId, isDone)
+
+    /** Snapshot of every task (used by import/export). */
+    suspend fun getAll(): List<TaskEntity> = taskDao.getAll()
+
+    /** Round-20: reactive stream of every task (open + done) for the Calendar. */
+    fun observeAll(): Flow<List<TaskEntity>> = taskDao.observeAll()
+
+    /** Round-17: distinct list names for the list filter chips. */
+    fun observeListNames(): Flow<List<String>> = taskDao.observeListNames()
+
+    /**
+     * Round-2c defect 5: import commit through a real Room transaction
+     * (TaskDao.insertAll is @Transaction), so the import is all-or-nothing.
+     */
+    suspend fun insertAllTasks(tasks: List<TaskEntity>) = taskDao.insertAll(tasks)
+
+    /** Remove every task (used by import rollback helpers and tests). */
+    suspend fun deleteAllTasks() = taskDao.deleteAll()
+
+    /**
+     * Mark a task done/undone with timestamp bookkeeping. For a recurring task
+     * (recurrence != NONE) completing it leaves it OPEN (isDone=false), records
+     * completedAt, and advances dueAt/dueAtLocal to the next occurrence computed
+     * from the unchanged [recurrenceAnchor]; the anchor itself is never mutated
+     * (the round-1 bug eroded it because dueAtLocal doubled as the anchor).
+     * Non-recurring tasks keep today's behavior: isDone flips, no date change.
+     */
+    /**
+     * Round-4b defect 8: injectable clock so a bulk plan's pinned nowMillis is
+     * the single source of truth for recurring completions (one path, no
+     * duplicated advance logic in the applier). [nowMillis] defaults to the
+     * current wall clock; tests and BulkTaskApplier pass plan.nowMillis.
+     */
+    suspend fun setDone(taskId: String, isDone: Boolean, nowMillis: Long = System.currentTimeMillis()) {
+        val now = nowMillis
+        val task = taskDao.getById(taskId) ?: return
+        val recurrence = com.charles.pocketassistant.data.recurrence.Recurrence.fromName(task.recurrence)
+        if (isDone && recurrence != com.charles.pocketassistant.data.recurrence.Recurrence.NONE) {
+            // Recurring: stay open, record last completion, advance to next occurrence.
+            val anchor = task.recurrenceAnchor ?: task.dueAtLocal
+            // Round-2e defect 2: persist the anchor when the column was null so
+            // older rows heal and future completions don't erode the anchor.
+            if (task.recurrenceAnchor == null && anchor != null) {
+                taskDao.updateRecurrenceAnchor(taskId, anchor, now)
+            }
+            // Round-3c defect C: advance to next occurrence strictly after max(now, current due).
+            // Completing a 2028-02-29 annual in 2026 should advance to 2029-02-28, not stay at 2028-02-29.
+            val currentDue = task.dueAt ?: 0L
+            val advanceFrom = maxOf(now, currentDue)
+            val next = com.charles.pocketassistant.data.recurrence.RecurrenceEngine.advanceAfterCompletion(
+                recurrence = recurrence,
+                dueAtLocal = anchor,
+                timeZone = task.timeZone,
+                completedAtMillis = advanceFrom,
+                feb29Policy = com.charles.pocketassistant.data.recurrence.Feb29Policy.fromName(task.feb29Policy)
+            )
+            val nextLocal = if (next != null) {
+                com.charles.pocketassistant.data.recurrence.RecurrenceEngine.millisToLocalString(next, task.timeZone)
+            } else {
+                task.dueAtLocal // no further occurrence: keep current date, task stays done
+            }
+            taskDao.setDone(taskId, next == null, now, now)
+            // Round-3c defect C: clear any snooze marker on completion.
+            taskDao.setSnoozedUntil(taskId, null)
+            if (next != null) {
+                taskDao.updateRecurringDueAt(taskId, next, nextLocal, now)
+            }
+        } else {
+            // Non-recurring (or un-completing): flip isDone, keep due date as-is.
+            val completedAt = if (isDone) now else null
+            taskDao.setDone(taskId, isDone, now, completedAt)
+            // Round-3c defect C: clear any snooze marker on completion.
+            taskDao.setSnoozedUntil(taskId, null)
+        }
+    }
+
     suspend fun addReminder(reminder: ReminderEntity) = reminderDao.upsert(reminder)
 }
 
@@ -110,10 +187,14 @@ class ChatRepository @Inject constructor(
         createdAt: Long,
         actionsJson: String = "[]",
         referencesJson: String = "[]"
-    ) {
+    ): String {
+        // Round-4b defect 3: generate the id HERE and return it so the caller
+        // can persist the same id in its action payload — undo must survive
+        // restarts (confirm → reload → undo present).
+        val messageId = UUID.randomUUID().toString()
         chatMessageDao.upsert(
             ChatMessageEntity(
-                id = UUID.randomUUID().toString(),
+                id = messageId,
                 threadId = threadId,
                 role = role,
                 text = text,
@@ -122,7 +203,7 @@ class ChatRepository @Inject constructor(
                 referencesJson = referencesJson
             )
         )
-        val existingThread = chatThreadDao.getById(threadId) ?: return
+        val existingThread = chatThreadDao.getById(threadId) ?: return messageId
         val updatedTitle = if (role == "user" && existingThread.title == "New chat") {
             text.trim().take(40).ifBlank { existingThread.title }
         } else {
@@ -133,6 +214,7 @@ class ChatRepository @Inject constructor(
             title = updatedTitle,
             updatedAt = createdAt
         )
+        return messageId
     }
 
     suspend fun getRecentMessages(threadId: String, limit: Int = 12): List<ChatMessageEntity> =

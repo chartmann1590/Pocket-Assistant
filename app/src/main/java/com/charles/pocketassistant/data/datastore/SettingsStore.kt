@@ -23,6 +23,7 @@ data class UserSettings(
     val localModelVersion: String = "",
     val localModelPath: String = "",
     val localModelDownloadMessage: String = "",
+    val localModelDownloadMessageResId: Int = 0,
     val modelDownloadAuthToken: String = "",
     val ollamaBaseUrl: String = "",
     val ollamaApiToken: String = "",
@@ -33,7 +34,22 @@ data class UserSettings(
     val localModelDownloadComplete: Boolean = false,
     val localModelDownloadInProgress: Boolean = false,
     val rewardCredits: Int = 0,
-    val adFreeUntil: Long = 0L
+    val adFreeUntil: Long = 0L,
+    // --- Round 6: premium entitlement (checklist F) ---
+    /** True when a premium_lifetime non-consumable purchase is owned (cached). */
+    val premiumLifetime: Boolean = false,
+    /** Cached subscription expiry (epoch millis); 0 = none. */
+    val premiumSubExpiry: Long = 0L,
+    /** Cached purchase token of the active subscription (for re-verify/ack). */
+    val premiumSubToken: String = "",
+    /** Last successful Play re-verification timestamp (epoch millis). */
+    val premiumLastVerify: Long = 0L,
+    // --- Round 3: real alarms (checklist C) ---
+    val alarmsEnabled: Boolean = true,
+    val alarmSoundEnabled: Boolean = true,
+    val alarmVibrateEnabled: Boolean = true,
+    /** Snooze length in minutes; round-3 spec default 10. */
+    val alarmSnoozeMinutes: Int = 10
 )
 
 fun UserSettings.isOllamaConfigured(): Boolean =
@@ -55,6 +71,7 @@ class SettingsStore(private val context: Context) {
         val localModelVersion = stringPreferencesKey("localModelVersion")
         val localModelPath = stringPreferencesKey("localModelPath")
         val localModelDownloadMessage = stringPreferencesKey("localModelDownloadMessage")
+        val localModelDownloadMessageResId = intPreferencesKey("localModelDownloadMessageResId")
         val modelDownloadAuthToken = stringPreferencesKey("modelDownloadAuthToken")
         val ollamaBaseUrl = stringPreferencesKey("ollamaBaseUrl")
         val ollamaApiToken = stringPreferencesKey("ollamaApiToken")
@@ -66,6 +83,14 @@ class SettingsStore(private val context: Context) {
         val localModelDownloadInProgress = booleanPreferencesKey("localModelDownloadInProgress")
         val rewardCredits = intPreferencesKey("rewardCredits")
         val adFreeUntil = longPreferencesKey("adFreeUntil")
+        val premiumLifetime = booleanPreferencesKey("premiumLifetime")
+        val premiumSubExpiry = longPreferencesKey("premiumSubExpiry")
+        val premiumSubToken = stringPreferencesKey("premiumSubToken")
+        val premiumLastVerify = longPreferencesKey("premiumLastVerify")
+        val alarmsEnabled = booleanPreferencesKey("alarmsEnabled")
+        val alarmSoundEnabled = booleanPreferencesKey("alarmSoundEnabled")
+        val alarmVibrateEnabled = booleanPreferencesKey("alarmVibrateEnabled")
+        val alarmSnoozeMinutes = intPreferencesKey("alarmSnoozeMinutes")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -77,6 +102,7 @@ class SettingsStore(private val context: Context) {
             localModelVersion = prefs[Keys.localModelVersion].orEmpty(),
             localModelPath = prefs[Keys.localModelPath].orEmpty(),
             localModelDownloadMessage = prefs[Keys.localModelDownloadMessage].orEmpty(),
+            localModelDownloadMessageResId = prefs[Keys.localModelDownloadMessageResId] ?: 0,
             modelDownloadAuthToken = prefs[Keys.modelDownloadAuthToken].orEmpty(),
             ollamaBaseUrl = prefs[Keys.ollamaBaseUrl].orEmpty(),
             ollamaApiToken = prefs[Keys.ollamaApiToken].orEmpty(),
@@ -87,7 +113,15 @@ class SettingsStore(private val context: Context) {
             localModelDownloadComplete = prefs[Keys.localModelDownloadComplete] ?: false,
             localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
             rewardCredits = prefs[Keys.rewardCredits] ?: 0,
-            adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L
+            adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+            premiumLifetime = prefs[Keys.premiumLifetime] ?: false,
+            premiumSubExpiry = prefs[Keys.premiumSubExpiry] ?: 0L,
+            premiumSubToken = prefs[Keys.premiumSubToken].orEmpty(),
+            premiumLastVerify = prefs[Keys.premiumLastVerify] ?: 0L,
+            alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
+            alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
+            alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
+            alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10
         )
     }
 
@@ -101,6 +135,7 @@ class SettingsStore(private val context: Context) {
                 localModelVersion = prefs[Keys.localModelVersion].orEmpty(),
                 localModelPath = prefs[Keys.localModelPath].orEmpty(),
                 localModelDownloadMessage = prefs[Keys.localModelDownloadMessage].orEmpty(),
+                localModelDownloadMessageResId = prefs[Keys.localModelDownloadMessageResId] ?: 0,
                 modelDownloadAuthToken = prefs[Keys.modelDownloadAuthToken].orEmpty(),
                 ollamaBaseUrl = prefs[Keys.ollamaBaseUrl].orEmpty(),
                 ollamaApiToken = prefs[Keys.ollamaApiToken].orEmpty(),
@@ -111,7 +146,15 @@ class SettingsStore(private val context: Context) {
                 localModelDownloadComplete = prefs[Keys.localModelDownloadComplete] ?: false,
                 localModelDownloadInProgress = prefs[Keys.localModelDownloadInProgress] ?: false,
                 rewardCredits = prefs[Keys.rewardCredits] ?: 0,
-                adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L
+                adFreeUntil = prefs[Keys.adFreeUntil] ?: 0L,
+                premiumLifetime = prefs[Keys.premiumLifetime] ?: false,
+                premiumSubExpiry = prefs[Keys.premiumSubExpiry] ?: 0L,
+                premiumSubToken = prefs[Keys.premiumSubToken].orEmpty(),
+                premiumLastVerify = prefs[Keys.premiumLastVerify] ?: 0L,
+                alarmsEnabled = prefs[Keys.alarmsEnabled] ?: true,
+                alarmSoundEnabled = prefs[Keys.alarmSoundEnabled] ?: true,
+                alarmVibrateEnabled = prefs[Keys.alarmVibrateEnabled] ?: true,
+                alarmSnoozeMinutes = prefs[Keys.alarmSnoozeMinutes] ?: 10
             )
             val next = transform(current)
             prefs[Keys.onboardingComplete] = next.onboardingComplete
@@ -121,6 +164,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.localModelVersion] = next.localModelVersion
             prefs[Keys.localModelPath] = next.localModelPath
             prefs[Keys.localModelDownloadMessage] = next.localModelDownloadMessage
+            prefs[Keys.localModelDownloadMessageResId] = next.localModelDownloadMessageResId
             prefs[Keys.modelDownloadAuthToken] = next.modelDownloadAuthToken
             prefs[Keys.ollamaBaseUrl] = next.ollamaBaseUrl
             prefs[Keys.ollamaApiToken] = next.ollamaApiToken
@@ -132,6 +176,14 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.localModelDownloadInProgress] = next.localModelDownloadInProgress
             prefs[Keys.rewardCredits] = next.rewardCredits
             prefs[Keys.adFreeUntil] = next.adFreeUntil
+            prefs[Keys.premiumLifetime] = next.premiumLifetime
+            prefs[Keys.premiumSubExpiry] = next.premiumSubExpiry
+            prefs[Keys.premiumSubToken] = next.premiumSubToken
+            prefs[Keys.premiumLastVerify] = next.premiumLastVerify
+            prefs[Keys.alarmsEnabled] = next.alarmsEnabled
+            prefs[Keys.alarmSoundEnabled] = next.alarmSoundEnabled
+            prefs[Keys.alarmVibrateEnabled] = next.alarmVibrateEnabled
+            prefs[Keys.alarmSnoozeMinutes] = next.alarmSnoozeMinutes.coerceIn(1, 60)
         }
     }
 
@@ -149,5 +201,31 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLastUpdateCheck(millis: Long) {
         context.dataStore.edit { it[Keys.lastUpdateCheckMillis] = millis }
+    }
+
+    // --- Round 3: alarm settings (one-shot reads for receivers/services) ---
+
+    suspend fun alarmsEnabled(): Boolean = settings.first().alarmsEnabled
+
+    suspend fun alarmSoundEnabled(): Boolean = settings.first().alarmSoundEnabled
+
+    suspend fun alarmVibrateEnabled(): Boolean = settings.first().alarmVibrateEnabled
+
+    suspend fun alarmSnoozeMinutes(): Int = settings.first().alarmSnoozeMinutes
+
+    suspend fun setAlarmsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmsEnabled] = enabled }
+    }
+
+    suspend fun setAlarmSoundEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmSoundEnabled] = enabled }
+    }
+
+    suspend fun setAlarmVibrateEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.alarmVibrateEnabled] = enabled }
+    }
+
+    suspend fun setAlarmSnoozeMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.alarmSnoozeMinutes] = minutes.coerceIn(1, 60) }
     }
 }

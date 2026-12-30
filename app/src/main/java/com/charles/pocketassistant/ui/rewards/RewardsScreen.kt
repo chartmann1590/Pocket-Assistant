@@ -49,11 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
+import com.charles.pocketassistant.R
+import com.charles.pocketassistant.billing.EntitlementDecision
+import com.charles.pocketassistant.billing.EntitlementKind
 import com.charles.pocketassistant.ui.RewardTier
 import com.charles.pocketassistant.ui.RewardsViewModel
 
@@ -78,6 +82,12 @@ fun RewardsScreen(
     val remainingHours = remainingMinutes / 60
     val remainingMins = remainingMinutes % 60
 
+    // Round 6b: premium entitlement (sub / lifetime) replaces the watch-ad card.
+    val entitlement = vm.entitlement.collectAsState()
+    val premiumKind = entitlement.value.kind
+    val isPremiumUser = entitlement.value.adFree &&
+        (premiumKind == EntitlementKind.SUBSCRIBER || premiumKind == EntitlementKind.LIFETIME)
+
     LaunchedEffect(snackbarMsg) {
         if (snackbarMsg.isNotBlank()) {
             snackbarHostState.showSnackbar(snackbarMsg)
@@ -90,9 +100,9 @@ fun RewardsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Ad-Free Rewards", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.rewards_title), fontWeight = FontWeight.Bold)
                         Text(
-                            "Watch ads, earn credits, go ad-free",
+                            stringResource(R.string.rewards_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -100,7 +110,7 @@ fun RewardsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.rewards_content_desc_back))
                     }
                 }
             )
@@ -151,7 +161,7 @@ fun RewardsScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        if (credits == 1) "credit" else "credits",
+                        if (credits == 1) stringResource(R.string.rewards_credit_singular) else stringResource(R.string.rewards_credit_plural),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                     )
@@ -180,15 +190,15 @@ fun RewardsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Ad-Free Active",
+                                stringResource(R.string.rewards_ad_free_active),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                             Text(
                                 buildString {
-                                    if (remainingHours > 0) append("${remainingHours}h ")
-                                    append("${remainingMins}m remaining")
+                                    if (remainingHours > 0) append(stringResource(R.string.rewards_time_hours, remainingHours) + " ")
+                                    append(stringResource(R.string.rewards_time_minutes_remaining, remainingMins))
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.8f)
@@ -203,7 +213,52 @@ fun RewardsScreen(
                 }
             }
 
-            // ── Watch ad button ─────────────────────────────────────
+            // ── Watch ad button (hidden for premium users) ──────────
+            if (isPremiumUser) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                stringResource(R.string.rewards_entitled_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.rewards_entitled_desc),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            enabled = false
+                        ) {
+                            Text(stringResource(R.string.rewards_entitled_button_disabled))
+                        }
+                    }
+                }
+            } else {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -225,13 +280,13 @@ fun RewardsScreen(
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            "Earn Credits",
+                            stringResource(R.string.rewards_earn_credits_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
-                        "Watch a short video ad to earn 1 credit. Credits never expire and can be redeemed for ad-free time.",
+                        stringResource(R.string.rewards_earn_credits_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -251,7 +306,7 @@ fun RewardsScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(if (rewardedReady) "Watch Ad (+1 Credit)" else "Loading ad...")
+                        Text(if (rewardedReady) stringResource(R.string.rewards_watch_ad_button) else stringResource(R.string.rewards_loading_ad))
                     }
                     if (!rewardedReady) {
                         OutlinedButton(
@@ -259,10 +314,11 @@ fun RewardsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Retry loading ad")
+                            Text(stringResource(R.string.rewards_retry_loading))
                         }
                     }
                 }
+            }
             }
 
             // ── Redeem tiers ────────────────────────────────────────
@@ -287,13 +343,13 @@ fun RewardsScreen(
                             modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            "Redeem Ad-Free Time",
+                            stringResource(R.string.rewards_redeem_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
-                        "Spend credits to disable all ads. Time stacks if you redeem while already ad-free.",
+                        stringResource(R.string.rewards_redeem_desc),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -321,22 +377,22 @@ fun RewardsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        "How It Works",
+                        stringResource(R.string.rewards_how_it_works_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    HowItWorksStep("1", "Tap \"Watch Ad\" to view a short video")
-                    HowItWorksStep("2", "Earn 1 credit per video watched")
-                    HowItWorksStep("3", "Redeem credits for ad-free time:")
+                    HowItWorksStep("1", stringResource(R.string.rewards_how_it_works_step1))
+                    HowItWorksStep("2", stringResource(R.string.rewards_how_it_works_step2))
+                    HowItWorksStep("3", stringResource(R.string.rewards_how_it_works_step3))
                     Text(
-                        "   1 credit = 1 hour\n   3 credits = 3 hours\n   6 credits = 6 hours",
+                        stringResource(R.string.rewards_how_it_works_rates),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 36.dp)
                     )
-                    HowItWorksStep("4", "Redeeming while ad-free adds time to your remaining balance")
+                    HowItWorksStep("4", stringResource(R.string.rewards_how_it_works_step4))
                     Text(
-                        "Credits never expire. Ad-free time disables both banner and interstitial ads.",
+                        stringResource(R.string.rewards_how_it_works_footer),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
@@ -375,12 +431,16 @@ private fun TierCard(tier: RewardTier, credits: Int, onRedeem: () -> Unit) {
             ) {
                 Column {
                     Text(
-                        tier.label + " ad-free",
+                        stringResource(R.string.rewards_tier_ad_free_suffix, tier.label),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        "${tier.credits} ${if (tier.credits == 1) "credit" else "credits"}",
+                        stringResource(
+                            R.string.rewards_tier_credits,
+                            tier.credits,
+                            if (tier.credits == 1) stringResource(R.string.rewards_credit_singular) else stringResource(R.string.rewards_credit_plural)
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -395,7 +455,7 @@ private fun TierCard(tier: RewardTier, credits: Int, onRedeem: () -> Unit) {
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 ) {
-                    Text("Redeem")
+                    Text(stringResource(R.string.rewards_redeem_button))
                 }
             }
             LinearProgressIndicator(

@@ -1,5 +1,7 @@
 package com.charles.pocketassistant.ai.local
 
+import com.charles.pocketassistant.R
+
 import android.content.Context
 import com.charles.pocketassistant.data.datastore.SettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -78,11 +80,12 @@ class LocalModelManager @Inject constructor(
                     localModelPath = "",
                     localModelDownloadComplete = false,
                     localModelDownloadInProgress = false,
-                    localModelDownloadMessage = if (current.localModelDownloadMessage.contains("downloaded successfully", ignoreCase = true)) {
+                    localModelDownloadMessage = if (current.localModelDownloadMessageResId != 0) {
                         "Local model file is missing. Download the selected model again."
                     } else {
                         current.localModelDownloadMessage
-                    }
+                    },
+                    localModelDownloadMessageResId = if (current.localModelDownloadMessageResId != 0) 0 else current.localModelDownloadMessageResId
                 )
             }
         }
@@ -96,17 +99,19 @@ class LocalModelManager @Inject constructor(
                 localModelVersion = "${profile.displayName} (${ModelConfig.version})",
                 localModelPath = path,
                 localModelDownloadMessage = "${profile.displayName} downloaded successfully.",
+                localModelDownloadMessageResId = com.charles.pocketassistant.R.string.download_success,
                 localModelDownloadComplete = true,
                 localModelDownloadInProgress = false
             )
         }
     }
 
-    suspend fun markDownloadState(inProgress: Boolean, message: String? = null) {
+    suspend fun markDownloadState(inProgress: Boolean, message: String? = null, messageResId: Int? = null) {
         settingsStore.update {
             it.copy(
                 localModelDownloadInProgress = inProgress,
-                localModelDownloadMessage = message ?: it.localModelDownloadMessage
+                localModelDownloadMessage = message ?: it.localModelDownloadMessage,
+                localModelDownloadMessageResId = messageResId ?: it.localModelDownloadMessageResId
             )
         }
     }

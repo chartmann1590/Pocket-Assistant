@@ -1,6 +1,8 @@
 package com.charles.pocketassistant.data.repository
 
+import android.content.Context
 import androidx.room.withTransaction
+import com.charles.pocketassistant.R
 import com.charles.pocketassistant.data.db.PocketAssistantDatabase
 import com.charles.pocketassistant.data.db.dao.AiResultDao
 import com.charles.pocketassistant.data.db.dao.ItemDao
@@ -24,6 +26,7 @@ import kotlinx.serialization.json.Json
 
 @Singleton
 class DataMaintenanceRepository @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext private val context: Context,
     private val database: PocketAssistantDatabase,
     private val itemDao: ItemDao,
     private val aiResultDao: AiResultDao,
@@ -34,7 +37,7 @@ class DataMaintenanceRepository @Inject constructor(
 
     suspend fun addDemoData(): String = withContext(Dispatchers.IO) {
         if (itemDao.countBySourceApp(DEMO_SOURCE_APP) > 0) {
-            return@withContext "Demo items are already in your library."
+            return@withContext context.getString(R.string.data_demo_already_added)
         }
         database.withTransaction {
             demoEntries().forEach { entry ->
@@ -48,12 +51,12 @@ class DataMaintenanceRepository @Inject constructor(
                 }
             }
         }
-        "Added 3 demo items with sample tasks and reminders."
+        context.getString(R.string.data_demo_added)
     }
 
     suspend fun clearAllLocalData(): String = withContext(Dispatchers.IO) {
         database.clearAllTables()
-        "Cleared all local items, AI results, tasks, and reminders."
+        context.getString(R.string.data_cleared)
     }
 
     private fun demoEntries(): List<DemoEntry> {

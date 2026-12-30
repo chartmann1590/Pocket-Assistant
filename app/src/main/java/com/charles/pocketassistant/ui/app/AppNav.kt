@@ -21,11 +21,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.charles.pocketassistant.ui.AppStateViewModel
+import com.charles.pocketassistant.ui.billing.PremiumScreen
 import com.charles.pocketassistant.ui.ImportViewModel
+import com.charles.pocketassistant.ui.ImportExportViewModel
 import com.charles.pocketassistant.ui.assistant.AssistantScreen
+import com.charles.pocketassistant.ui.calendar.CalendarScreen
 import com.charles.pocketassistant.ui.detail.ItemDetailScreen
 import com.charles.pocketassistant.ui.home.HomeScreen
 import com.charles.pocketassistant.ui.importing.ImportScreen
+import com.charles.pocketassistant.ui.importexport.ImportExportScreen
 import com.charles.pocketassistant.ui.onboarding.OnboardingScreen
 import com.charles.pocketassistant.ui.handwriting.HandwritingScreen
 import com.charles.pocketassistant.ui.rewards.RewardsScreen
@@ -73,9 +77,27 @@ fun AppNav(
         }
         composable("assistant") { AssistantScreen(nav) }
         composable("tasks") { TasksScreen(nav) }
+        // Round-21 DEFECT 4: calendar occurrence tap opens the Tasks screen
+        // focused on that exact task (same screen/edit UI the list uses).
+        composable(
+            route = "tasks/{taskId}",
+            arguments = listOf(navArgument("taskId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val taskId = backStackEntry.arguments?.getString("taskId").orEmpty()
+            TasksScreen(nav, focusTaskId = taskId)
+        }
+        composable("calendar") { CalendarScreen(nav) }
+        composable("import_export") {
+            val importExportVm: ImportExportViewModel = hiltViewModel()
+            ImportExportScreen(
+                viewModel = importExportVm,
+                onBack = { nav.popBackStack() }
+            )
+        }
         composable("settings") { SettingsScreen(nav) }
         composable("more_apps") { MoreAppsScreen(nav) }
         composable("rewards") { RewardsScreen(nav) }
+        composable("premium") { PremiumScreen(nav) }
         composable("handwriting") {
             HandwritingScreen(
                 nav = nav,

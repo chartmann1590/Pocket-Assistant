@@ -69,6 +69,7 @@ data class AssistantItemReference(
 
 @Serializable
 data class StoredAssistantAction(
+    val id: String = "",
     val type: String = "",
     val title: String = "",
     val details: String = "",
